@@ -455,6 +455,9 @@
     if (playbackMode === 'break') {
       endBreak(now - breakStartedAt >= LONG_PAUSE_MS);
     }
+    if (playbackMode === 'ready') {
+      hideAlert();
+    }
     if (playbackMode === 'done') return;
 
     playbackMode = 'playing';
@@ -475,6 +478,7 @@
   }
 
   function registerBreakTaken() {
+    hideAlert();
     state.breakCount++;
     state.focusStreakMs = 0;
     state.shortPauseStreak = 0;
