@@ -14,7 +14,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Share+Tech+Mono&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Share+Tech+Mono&family=Caveat:wght@700&family=Big+Shoulders+Stencil:wght@800&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -28,27 +28,62 @@
     <div class="cassette">
       <svg viewBox="0 0 340 214" role="img" aria-label="Кассета">
         <defs>
-          <linearGradient id="cs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2236"/><stop offset="1" stop-color="#151119"/></linearGradient>
+          <linearGradient id="shellGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-shell-1"/><stop offset="1" class="st-shell-2"/></linearGradient>
+          <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".38" stop-color="#fff" stop-opacity=".02"/>
+            <stop offset=".46" stop-color="#fff" stop-opacity=".10"/><stop offset=".62" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+          <radialGradient id="pack"><stop offset="0" class="st-tape-1"/><stop offset=".8" class="st-tape-1"/><stop offset="1" class="st-tape-2"/></radialGradient>
+          <radialGradient id="metal"><stop offset="0" stop-color="#d8d4de"/><stop offset="1" stop-color="#7d778a"/></radialGradient>
+          <g id="screw">
+            <circle r="4.8" fill="#0d0b12" stroke="#fff" stroke-opacity=".22"/>
+            <circle r="3.5" fill="url(#metal)"/>
+            <path d="M-2.4 0H2.4M0-2.4V2.4" stroke="#0d0b12" stroke-width="1.1" stroke-linecap="round"/>
+          </g>
         </defs>
-        <rect x="4" y="4" width="332" height="206" rx="14" fill="url(#cs)" stroke="#3a3148"/>
-        <rect x="18" y="16" width="304" height="142" rx="8" fill="#ece6f5"/>
-        <rect x="18" y="16" width="304" height="26" rx="8" fill="#ff4f9a"/>
-        <rect x="18" y="34" width="304" height="8" fill="#ff4f9a"/>
-        <text x="30" y="34" font-family="Chakra Petch, sans-serif" font-weight="700" font-size="14" fill="#0a0811" letter-spacing="2">SIDE A</text>
-        <text id="tNum" x="310" y="34" text-anchor="end" font-family="Share Tech Mono, monospace" font-size="13" fill="#0a0811">01/06</text>
-        <text id="tName" x="30" y="60" font-family="Chakra Petch, sans-serif" font-weight="700" font-size="15" fill="#0a0811" letter-spacing="1">NEON RAIN</text>
-        <rect x="62" y="70" width="216" height="74" rx="37" fill="#07060b" stroke="#3a3148"/>
-        <g id="tapeLines" stroke="#3b261c" stroke-width="2" fill="none"></g>
-        <circle id="packL" cx="112" cy="107" r="40" fill="#3b261c"/>
-        <circle id="packR" cx="228" cy="107" r="24" fill="#3b261c"/>
-        <g id="hubL" transform="translate(112 107)"></g>
-        <g id="hubR" transform="translate(228 107)"></g>
-        <rect x="150" y="96" width="40" height="22" rx="3" fill="#120f18" stroke="#3a3148"/>
-        <path d="M78 210 L92 172 H248 L262 210" fill="#120f18" stroke="#3a3148"/>
-        <circle cx="112" cy="192" r="5" fill="#07060b"/>
-        <circle cx="228" cy="192" r="5" fill="#07060b"/>
-        <rect x="160" y="184" width="20" height="14" rx="2" fill="#07060b"/>
+
+        <!-- корпус: градиент, фаска, швы, винты -->
+        <rect class="c-shell" x="2" y="2" width="336" height="210" rx="12" fill="url(#shellGrad)"/>
+        <rect x="4.5" y="4.5" width="331" height="205" rx="10" fill="none" stroke="#fff" stroke-opacity=".10"/>
+        <use href="#screw" x="14" y="14"/><use href="#screw" x="326" y="14"/>
+        <use href="#screw" x="14" y="200"/><use href="#screw" x="326" y="200"/>
+        <use href="#screw" x="170" y="11"/>
+
+        <!-- внутренность: тёмная полость, под ней катушки и плёнка -->
+        <rect x="68" y="64" width="204" height="72" rx="36" fill="#07060b"/>
+        <g id="tapeLines" fill="none" class="c-tape-line"></g>
+        <circle id="packL" cx="108" cy="100" r="34" fill="url(#pack)"/>
+        <circle id="packR" cx="232" cy="100" r="22" fill="url(#pack)"/>
+        <g id="hubL" transform="translate(108 100)"></g>
+        <g id="hubR" transform="translate(232 100)"></g>
+
+        <!-- наклейка с вырезом под окно (evenodd), полосы и подписи -->
+        <path class="c-label" fill-rule="evenodd" d="M23 20H317A5 5 0 0 1 322 25V145A5 5 0 0 1 317 150H23A5 5 0 0 1 18 145V25A5 5 0 0 1 23 20ZM104 64H236A36 36 0 0 1 236 136H104A36 36 0 0 1 104 64Z"/>
+        <rect class="c-stripe" x="18" y="20" width="304" height="10" rx="0"/>
+        <rect class="c-stripe-2" x="18" y="86" width="50" height="9"/>
+        <rect class="c-stripe-2" x="272" y="86" width="50" height="9"/>
+        <rect class="c-ink-line" x="26" y="35" width="22" height="22" rx="3" fill="none" stroke-width="1.6"/>
+        <text id="cBadge" class="c-ink t-badge" x="37" y="51.5" text-anchor="middle">A</text>
+        <text id="tName" class="c-ink t-name" x="58" y="48">NEON RAIN</text>
+        <text id="tNum" class="c-ink t-num" x="314" y="48" text-anchor="end">01/06</text>
+        <path class="c-ink-line" d="M26 62H314" stroke-width="1" stroke-opacity=".35"/>
+        <text id="cSub" class="c-ink t-sub" x="26" y="145">LOFI · C-60 · TYPE I</text>
+        <text class="c-ink t-sub" x="314" y="145" text-anchor="end">NEON TAPE</text>
+
+        <!-- окно: край, внутренняя тень, блик -->
+        <path d="M104 64H236A36 36 0 0 1 236 136H104A36 36 0 0 1 104 64Z" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="2.4"/>
+        <path d="M104 64H236A36 36 0 0 1 236 136H104A36 36 0 0 1 104 64Z" fill="url(#glass)" pointer-events="none"/>
+
+        <!-- низ: трапеция, отверстия, головка -->
+        <path class="c-bottom" d="M56 212L76 153H264L284 212Z"/>
+        <circle cx="106" cy="193" r="6" fill="#07060b"/><circle cx="234" cy="193" r="6" fill="#07060b"/>
+        <circle cx="134" cy="193" r="2.4" fill="#07060b"/><circle cx="206" cy="193" r="2.4" fill="#07060b"/>
+        <rect x="150" y="181" width="40" height="14" rx="2" fill="#07060b"/>
+        <rect x="156" y="171" width="28" height="5" rx="1.5" fill="#fff" fill-opacity=".18"/>
+        <path d="M76 153H264L284 212H56Z" fill="none" stroke="#fff" stroke-opacity=".10"/>
       </svg>
+      <button class="eject" id="eject" aria-label="Сменить кассету (E)" title="Сменить кассету (E)">⏏</button>
+      <div class="shelf" id="shelf" role="listbox" aria-label="Выбор кассеты" hidden></div>
     </div>
 
     <div class="lcd" aria-live="polite">

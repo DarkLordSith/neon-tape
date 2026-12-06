@@ -63,6 +63,10 @@ body {
   justify-content: center;
 }
 
+.deck > * {
+  /* Блоки колонки не сжимаются под высоту окна: при нехватке места страница скроллится. */
+  flex-shrink: 0;
+}
 .deck {
   width: 100%;
   max-width: 440px;
@@ -113,21 +117,144 @@ body {
   min-height: 0;
 }
 
-/* Кассета держит свои пропорции, но её высота ужимается на невысоких экранах. */
+/*
+ * Кассета: один SVG-шаблон, внешний вид задаётся темой (CSS-переменные на .cassette).
+ * Тема выбирается атрибутом data-cassette; по умолчанию — SIDE A (lofi).
+ * Размер не сжимаем по высоте экрана: при нехватке места меняется раскладка, а не кассета.
+ */
 .cassette {
+  --c-shell-1: #4a4060;
+  --c-shell-2: #241d31;
+  --c-shell-edge: #5a4f72;
+  --c-label: #efe6d8;
+  --c-ink: #1a1220;
+  --c-stripe: var(--pink);
+  --c-stripe-2: var(--cyan);
+  --c-bottom: #17121e;
+  --c-tape-1: #3b261c;
+  --c-tape-2: #55372a;
+  --font-label: "Caveat", "Chakra Petch", cursive;
+  --fs-name: 22px;
+  --ls-name: .5px;
+
   width: 100%;
-  max-width: 320px;
-  max-height: clamp(84px, 22dvh, 190px);
+  max-width: 340px;
   aspect-ratio: 340 / 214;
   margin-inline: auto;
+  flex-shrink: 0; /* кассета не сжимается: при нехватке места меняется раскладка */
   /* Та же причина: aspect-ratio сам по себе навязывает больший неявный минимум — обнуляем его. */
   min-height: 0;
+}
+.cassette[data-cassette="industrial"] {
+  --c-shell-1: #3a3a42;
+  --c-shell-2: #17171c;
+  --c-shell-edge: #55555f;
+  --c-label: #b9bec7;
+  --c-ink: #101114;
+  --c-stripe: #ffcf1f;
+  --c-stripe-2: #101114;
+  --c-bottom: #26262d;
+  --c-tape-1: #2c2018;
+  --c-tape-2: #46342a;
+  --font-label: "Big Shoulders Stencil", "Chakra Petch", sans-serif;
+  --fs-name: 19px;
+  --ls-name: 1.5px;
 }
 .cassette svg {
   display: block;
   width: 100%;
   height: 100%;
 }
+
+/* Смена кассеты: кнопка ⏏ и полка. Полка перекрывает ровно ту же область, что и кассета в деке. */
+.cassette {
+  position: relative;
+}
+.eject {
+  position: absolute;
+  right: 3.5%;
+  bottom: 5%;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border-width: 1px;
+  border-radius: 50%;
+  font-size: 15px;
+  line-height: 1;
+  background: rgba(7, 6, 11, .55);
+}
+.eject:hover {
+  border-color: var(--cyan);
+}
+.cassette.swapping .eject {
+  visibility: hidden;
+}
+.shelf {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 4%;
+  padding-inline: 19%;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  border-radius: 12px;
+  background: radial-gradient(90% 80% at 50% 50%, color-mix(in srgb, var(--cyan) 10%, transparent), transparent 70%);
+  /* Края мягко гаснут: соседние кассеты «выглядывают», а не обрезаются по линейке. */
+  mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+.shelf::-webkit-scrollbar {
+  display: none;
+}
+.shelf-item.cassette {
+  /* Проценты считаются от области внутри padding полки (62% ширины деки), поэтому 100% = одна кассета. */
+  flex: 0 0 100%;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+  scroll-snap-align: center;
+  opacity: .72;
+  transform: scale(.92);
+  transition: transform .2s ease, opacity .2s ease, filter .2s ease;
+}
+.shelf-item.cassette.sel {
+  opacity: 1;
+  transform: translateY(-6px) scale(1);
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--c-stripe) 70%, transparent));
+}
+.shelf-item.cassette:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf-item.cassette {
+    transition: none;
+  }
+}
+.cassette .st-shell-1 { stop-color: var(--c-shell-1); }
+.cassette .st-shell-2 { stop-color: var(--c-shell-2); }
+.cassette .st-tape-1 { stop-color: var(--c-tape-1); }
+.cassette .st-tape-2 { stop-color: var(--c-tape-2); }
+.cassette .c-shell { stroke: var(--c-shell-edge); }
+.cassette .c-label { fill: var(--c-label); }
+.cassette .c-stripe { fill: var(--c-stripe); }
+.cassette .c-stripe-2 { fill: var(--c-stripe-2); }
+.cassette .c-bottom { fill: var(--c-bottom); }
+.cassette .c-tape-line { stroke: var(--c-tape-1); stroke-width: 2; }
+.cassette .c-ink { fill: var(--c-ink); }
+.cassette .c-ink-line { stroke: var(--c-ink); }
+.cassette .t-name { font-family: var(--font-label); font-size: var(--fs-name); letter-spacing: var(--ls-name); font-weight: 700; }
+.cassette .t-badge { font-family: var(--font-label); font-size: 18px; font-weight: 800; }
+.cassette .t-num { font-family: var(--f-mono); font-size: 12px; }
+.cassette .t-sub { font-family: var(--f-mono); font-size: 8.5px; letter-spacing: .08em; }
 
 .lcd {
   background: var(--lcd);
@@ -149,7 +276,8 @@ body {
   gap: 8px;
 }
 .big {
-  font-size: 2.1rem;
+  /* Часы ужимаются на невысоких экранах — вместо уменьшения кассеты. */
+  font-size: clamp(1.4rem, min(5.4dvh, 8.4vw), 2.1rem);
   letter-spacing: .04em;
   line-height: 1;
 }
@@ -424,11 +552,47 @@ button.hot {
 
 /*
  * Телефон плашмя (альбомная ориентация): высоты мало даже в две колонки.
- * Прячем чисто декоративные блоки, оставляя только то, что нужно для работы:
- * время смены, статус, шкалу фокуса и сами кнопки.
+ * Кассету не прячем и не сжимаем: внутри карточки она встаёт слева,
+ * а LCD, кнопки и громкость — справа. Плейлист уходит под карточку (скролл).
  */
+@media (orientation: landscape) and (max-height: 520px) {
+  body {
+    /* Центрирование уводит верх контента за экран, когда он выше окна, — прижимаем к верху. */
+    align-items: flex-start;
+  }
+  .deck {
+    max-width: 920px;
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "brand"
+      "body"
+      "hint"
+      "list"
+      "foot";
+  }
+  .body {
+    display: grid;
+    grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+    column-gap: 16px;
+    row-gap: 8px;
+    align-items: start;
+  }
+  .body > .cassette {
+    grid-column: 1;
+    grid-row: 1 / span 4;
+    align-self: center;
+  }
+  .body > :not(.cassette) {
+    grid-column: 2;
+  }
+  .playlist {
+    height: auto;
+    max-height: 40dvh;
+  }
+}
+
+/* Совсем низкие экраны: убираем второстепенное в LCD, кассета остаётся. */
 @media (max-height: 430px) {
-  .cassette,
   .scale,
   .meta,
   .vu,
@@ -443,5 +607,20 @@ button.hot {
   }
   .vu div {
     transition: none;
+  }
+}
+
+/* Очень узкие экраны (≈320px): часы без «/ 08:00» (шкала ниже и так показывает 8 часов), кнопки без переноса. */
+@media (max-width: 349px) {
+  .big .of {
+    display: none;
+  }
+  .keys {
+    gap: 6px;
+  }
+  .keys button {
+    white-space: nowrap;
+    padding-inline: 4px;
+    font-size: .85rem;
   }
 }

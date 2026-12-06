@@ -114,7 +114,54 @@
     };
   }
 
-  const TRACKS = RAW_TRACKS.map(withDerivedTiming);
+
+  /*
+   * SIDE B: 8/16-битный индастриал. Все риффы и мотивы — собственные.
+   * Нотные массивы — по 1/16-шагу; число — полутоны от тоники такта, null — пауза.
+   *   bars  — тоника каждого такта (полутоны от rootNote), цикл из 8 тактов
+   *   riff  — «чугги» палм-мьюта на 16 шагов такта (0 — тоника, 1 — b2, 6 — b5, 10 — b7)
+   *   arp   — арпеджио, индекс = шаг такта по модулю длины
+   *   lead  — мотив на 2 такта (32 шага), звучит на 3-й и 4-й секции из 8 тактов
+   */
+  const CHIP_BARS = {
+    drop:   [0, 0, 0, 0, 1, 1, -2, -2],
+    climb:  [0, 0, -4, -4, -2, -2, 0, 0],
+    steps:  [0, 0, 3, 3, 5, 5, -2, -2],
+    rocker: [0, 1, 0, 1, 0, -2, -4, -2],
+  };
+  const CHIP_RIFFS = {
+    a: [0, 0, null, 0, null, 0, 0, null, 0, 0, null, 0, 3, null, 1, null],
+    b: [0, null, 0, null, 0, 0, null, 6, 0, null, 0, null, 0, 0, 10, null],
+    c: [0, 0, 0, null, 0, 0, 0, null, 0, 0, 0, null, 1, 1, null, 6],
+    d: [0, null, null, 0, null, null, 0, null, 0, null, null, 0, null, 10, null, 6],
+  };
+  const CHIP_ARPS = {
+    a: [0, 3, 7, 3, 12, 7, 3, 7],
+    b: [0, 7, 12, 7, 3, 10, 7, 3],
+    c: [0, 1, 7, 1, 0, 6, 7, 6],
+  };
+  const CHIP_LEADS = {
+    a: [7, null, null, 7, 8, null, 7, null, 3, null, null, 0, null, null, null, null,
+        7, null, null, 7, 10, null, 8, null, 7, null, 5, null, 3, null, null, null],
+    b: [12, null, 10, null, 8, null, 7, null, null, null, 3, null, 7, null, null, null,
+        12, null, 10, null, 8, null, 10, null, 8, null, 7, null, null, null, null, null],
+    c: [0, null, 3, null, 7, null, 3, null, 8, null, 7, null, 3, null, 0, null,
+        0, null, 3, null, 7, null, 12, null, 10, null, 8, null, 7, null, null, null],
+  };
+
+  const CHIP_RAW_TRACKS = [
+    { name: 'STAHLWERK',     bpm: 112, rootNote: 40, keyLabel: 'E PHR', bars: CHIP_BARS.drop,   riff: CHIP_RIFFS.a, arp: CHIP_ARPS.a, lead: CHIP_LEADS.a, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'NEONFABRIK',    bpm: 120, rootNote: 43, keyLabel: 'G MIN', bars: CHIP_BARS.climb,  riff: CHIP_RIFFS.b, arp: CHIP_ARPS.b, lead: CHIP_LEADS.b, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'KALTE SCHICHT', bpm: 104, rootNote: 38, keyLabel: 'D PHR', bars: CHIP_BARS.steps,  riff: CHIP_RIFFS.d, arp: CHIP_ARPS.c, lead: CHIP_LEADS.c, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'ROSTSTAUB',     bpm: 116, rootNote: 45, keyLabel: 'A MIN', bars: CHIP_BARS.rocker, riff: CHIP_RIFFS.c, arp: CHIP_ARPS.a, lead: CHIP_LEADS.b, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'FUNKENFLUG',    bpm: 108, rootNote: 41, keyLabel: 'F PHR', bars: CHIP_BARS.climb,  riff: CHIP_RIFFS.a, arp: CHIP_ARPS.b, lead: CHIP_LEADS.c, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+  ];
+
+  // Кассета = данные (треки, движок) + подпись на наклейке. Цвета и шрифт — в style.css по [data-cassette].
+  const CASSETTES = [
+    { id: 'lofi', badge: 'A', shelfName: 'LOFI SHIFT', sub: 'LOFI · C-60 · TYPE I', engine: 'lofi', tracks: RAW_TRACKS.map(withDerivedTiming) },
+    { id: 'industrial', badge: 'B', shelfName: 'INDUSTRIAL', sub: 'INDUSTRIAL · C-60 · TYPE II', engine: 'chip', tracks: CHIP_RAW_TRACKS.map(withDerivedTiming) },
+  ];
 
   /* ================= Состояние смены ================= */
 
@@ -141,7 +188,8 @@
       // Проверяем не только день, но и форму объекта — старые сохранения (до переименования
       // полей) иначе проходят day-проверку и роняют всё дальше на `undefined.bpm` и NaN в LCD.
       if (stored && stored.day === getTodayDateString() && typeof stored.trackIndex === 'number') {
-        return stored;
+        // Подмешиваем свежие поля: сохранения без новых ключей не ломаются.
+        return { ...createFreshState(), ...stored };
       }
     } catch {}
     return createFreshState();
@@ -153,7 +201,34 @@
     } catch {}
   }
 
+  /* ================= Настройки (переживают смену дня) ================= */
+
+  const PREFS_KEY = 'neon-tape-prefs';
+
+  function loadPrefs() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(PREFS_KEY));
+      if (stored && typeof stored === 'object') return stored;
+    } catch {}
+    return {};
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {}
+  }
+
+  let prefs = loadPrefs();
+  let cassette = CASSETTES.find(item => item.id === prefs.cassetteId) || CASSETTES[0];
+  const getTrack = () => cassette.tracks[state.trackIndex];
+
   let state = loadState();
+  // Сохранённая позиция могла остаться от другой кассеты — не выходим за её треки.
+  if (state.trackIndex >= cassette.tracks.length) {
+    state.trackIndex = 0;
+    state.step = 0;
+  }
 
   // stopped | playing | paused | break | ready | done
   let playbackMode = 'stopped';
@@ -165,7 +240,7 @@
 
   /* ================= Аудиодвижок ================= */
 
-  let audioCtx, masterGain, musicBus, tapeToneFilter, levelAnalyser, echoDelay, wowFlutterGain, noiseBuffer, tapeHiss;
+  let audioCtx, masterGain, musicBus, tapeToneFilter, levelAnalyser, echoDelay, wowFlutterGain, noiseBuffer, tapeHiss, tapeBend;
   let nextStepTime = 0;
 
   const midiToFrequency = midiNote => 440 * Math.pow(2, (midiNote - 69) / 12);
@@ -183,30 +258,14 @@
     compressor.ratio.value = 3;
     masterGain.connect(compressor).connect(audioCtx.destination);
 
-    // Шина музыки: глушится fadeMusicBus() на паузе и включается при игре.
-    musicBus = audioCtx.createGain();
-    musicBus.gain.value = 0;
-
-    // Фильтр нижних частот даёт общую «плёночную» тусклость звука.
+    // Общий фильтр нижних частот: у лофи даёт «плёночную» тусклость, у чипа открыт шире (см. buildMusicChain).
     tapeToneFilter = audioCtx.createBiquadFilter();
     tapeToneFilter.type = 'lowpass';
-    tapeToneFilter.frequency.value = 3800;
-    musicBus.connect(tapeToneFilter).connect(masterGain);
+    tapeToneFilter.connect(masterGain);
 
     levelAnalyser = audioCtx.createAnalyser();
     levelAnalyser.fftSize = 512;
     tapeToneFilter.connect(levelAnalyser);
-
-    // Короткий фидбэк-дилей для партии лида.
-    echoDelay = audioCtx.createDelay(1.5);
-    echoDelay.delayTime.value = 0.42;
-    const echoFeedback = audioCtx.createGain();
-    echoFeedback.gain.value = .33;
-    const echoFilter = audioCtx.createBiquadFilter();
-    echoFilter.type = 'lowpass';
-    echoFilter.frequency.value = 1800;
-    echoDelay.connect(echoFilter).connect(echoFeedback).connect(echoDelay);
-    echoFilter.connect(musicBus);
 
     // Медленный LFO даёт эффект «плывущей» высоты тона (wow & flutter) всем голосам, что к нему подключены.
     const wowFlutterLfo = audioCtx.createOscillator();
@@ -216,21 +275,68 @@
     wowFlutterLfo.connect(wowFlutterGain);
     wowFlutterLfo.start();
 
+    // «Тормоз ленты»: один источник смещения высоты в центах, подключается к detune каждого голоса (bendPitch).
+    if (audioCtx.createConstantSource) {
+      tapeBend = audioCtx.createConstantSource();
+      tapeBend.offset.value = 0;
+      tapeBend.start();
+    }
+
     noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
     const noiseData = noiseBuffer.getChannelData(0);
     for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 2 - 1;
 
-    // Постоянный шум плёнки под всем остальным звуком.
-    tapeHiss = audioCtx.createBufferSource();
-    tapeHiss.buffer = noiseBuffer;
-    tapeHiss.loop = true;
-    const hissFilter = audioCtx.createBiquadFilter();
-    hissFilter.type = 'highpass';
-    hissFilter.frequency.value = 4000;
-    const hissGain = audioCtx.createGain();
-    hissGain.gain.value = .012;
-    tapeHiss.connect(hissFilter).connect(hissGain).connect(musicBus);
-    tapeHiss.start();
+    buildMusicChain();
+  }
+
+  /*
+   * Шина музыки вместе с эхо и шумом плёнки. Пересобирается при смене кассеты: старую шину
+   * отключаем целиком, и всё, что уже запланировано на ней (хвосты аккордов, эхо), замолкает
+   * разом, а не вылезает после вставки новой кассеты.
+   */
+  function buildMusicChain() {
+    if (musicBus) musicBus.disconnect();
+    if (tapeHiss) {
+      try { tapeHiss.stop(); } catch {}
+      tapeHiss = null;
+    }
+    const isChip = cassette.engine === 'chip';
+
+    // Шина глушится fadeMusicBus() на паузе и включается при игре.
+    musicBus = audioCtx.createGain();
+    musicBus.gain.value = 0;
+    musicBus.connect(tapeToneFilter);
+    tapeToneFilter.frequency.value = isChip ? 9500 : 3800;
+
+    // Короткий фидбэк-дилей для партии лида.
+    echoDelay = audioCtx.createDelay(1.5);
+    echoDelay.delayTime.value = isChip ? .27 : .42;
+    const echoFeedback = audioCtx.createGain();
+    echoFeedback.gain.value = isChip ? .25 : .33;
+    const echoFilter = audioCtx.createBiquadFilter();
+    echoFilter.type = 'lowpass';
+    echoFilter.frequency.value = isChip ? 3200 : 1800;
+    echoDelay.connect(echoFilter).connect(echoFeedback).connect(echoDelay);
+    echoFilter.connect(musicBus);
+
+    // Постоянный шум плёнки — только у лофи; у цифрового чипа его нет.
+    if (!isChip) {
+      tapeHiss = audioCtx.createBufferSource();
+      tapeHiss.buffer = noiseBuffer;
+      tapeHiss.loop = true;
+      const hissFilter = audioCtx.createBiquadFilter();
+      hissFilter.type = 'highpass';
+      hissFilter.frequency.value = 4000;
+      const hissGain = audioCtx.createGain();
+      hissGain.gain.value = .012;
+      tapeHiss.connect(hissFilter).connect(hissGain).connect(musicBus);
+      tapeHiss.start();
+    }
+  }
+
+  // Подключает голос к общему «тормозу ленты».
+  function bendPitch(oscillator) {
+    if (tapeBend) tapeBend.connect(oscillator.detune);
   }
 
   // Экспоненциальная атака-затухание громкости: 0 → peakLevel → ~0.
@@ -255,6 +361,7 @@
         oscillator.frequency.value = midiToFrequency(note);
         oscillator.detune.value = isHarmonyVoice ? 6 : -4;
         wowFlutterGain.connect(oscillator.detune);
+        bendPitch(oscillator);
 
         gain.gain.setValueAtTime(0.0001, startTime);
         gain.gain.exponentialRampToValueAtTime(isHarmonyVoice ? .018 : .045, startTime + .04);
@@ -274,6 +381,7 @@
     const filter = audioCtx.createBiquadFilter();
     oscillator.type = 'sine';
     oscillator.frequency.value = midiToFrequency(midiNote);
+    bendPitch(oscillator);
     filter.type = 'lowpass';
     filter.frequency.value = 400;
 
@@ -288,6 +396,7 @@
     const gain = audioCtx.createGain();
     oscillator.frequency.setValueAtTime(110, startTime);
     oscillator.frequency.exponentialRampToValueAtTime(42, startTime + .14);
+    bendPitch(oscillator);
 
     rampEnvelope(gain, startTime, .45, .005, .3);
     oscillator.connect(gain).connect(musicBus);
@@ -295,7 +404,7 @@
     oscillator.stop(startTime + .4);
   }
 
-  function playNoiseHit(startTime, filterType, frequency, peakLevel, decayTime, q = 1) {
+  function playNoiseHit(startTime, filterType, frequency, peakLevel, decayTime, q = 1, output = musicBus) {
     const source = audioCtx.createBufferSource();
     const filter = audioCtx.createBiquadFilter();
     const gain = audioCtx.createGain();
@@ -305,7 +414,7 @@
     filter.Q.value = q;
 
     rampEnvelope(gain, startTime, peakLevel, .003, decayTime);
-    source.connect(filter).connect(gain).connect(musicBus);
+    source.connect(filter).connect(gain).connect(output);
     source.start(startTime, Math.random() * 1.5);
     source.stop(startTime + decayTime + .05);
   }
@@ -316,6 +425,7 @@
     oscillator.type = 'sine';
     oscillator.frequency.value = midiToFrequency(midiNote);
     wowFlutterGain.connect(oscillator.detune);
+    bendPitch(oscillator);
 
     rampEnvelope(gain, startTime, .05, .02, .7);
     oscillator.connect(gain);
@@ -349,7 +459,7 @@
   const RANDOM_TAPE_CRACKLE_CHANCE = .06;
 
   // Планирует звуки одного 1/16-шага: аккорд на начале такта, бас, барабаны, редкий лид и шум плёнки.
-  function scheduleStep(track, stepIndex, time, stepDuration) {
+  function scheduleLofiStep(track, stepIndex, time, stepDuration) {
     const bar = Math.floor(stepIndex / STEPS_PER_BAR);
     const positionInBar = stepIndex % STEPS_PER_BAR;
     const [degree, chordQuality] = track.chordProgression[bar % track.chordProgression.length];
@@ -391,27 +501,161 @@
     }
   }
 
+  /* ================= Движок SIDE B: 8/16-бит ================= */
+
+  // Прямоугольная волна со скважностью duty (0.125 / 0.25 / 0.5) через ряд Фурье:
+  // у импульса ширины d гармоника n имеет косинусную часть sin(2πnd)/(nπ) и синусную 2·sin²(πnd)/(nπ).
+  const pulseWaveCache = {};
+  const PULSE_HARMONICS = 48;
+
+  function getPulseWave(duty) {
+    if (!pulseWaveCache[duty]) {
+      const real = new Float32Array(PULSE_HARMONICS + 1);
+      const imag = new Float32Array(PULSE_HARMONICS + 1);
+      for (let n = 1; n <= PULSE_HARMONICS; n++) {
+        real[n] = Math.sin(2 * Math.PI * n * duty) / (n * Math.PI);
+        imag[n] = 2 * Math.sin(Math.PI * n * duty) ** 2 / (n * Math.PI);
+      }
+      pulseWaveCache[duty] = audioCtx.createPeriodicWave(real, imag);
+    }
+    return pulseWaveCache[duty];
+  }
+
+  // Один голос «NES-гитары»/лида: pulse-волна с быстрой атакой и затуханием за duration.
+  function playPulse(startTime, midiNote, duration, duty, peakLevel, withEcho = false) {
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    oscillator.setPeriodicWave(getPulseWave(duty));
+    oscillator.frequency.value = midiToFrequency(midiNote);
+    bendPitch(oscillator);
+
+    rampEnvelope(gain, startTime, peakLevel, .004, duration);
+    oscillator.connect(gain).connect(musicBus);
+    if (withEcho) gain.connect(echoDelay);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + duration + .08);
+  }
+
+  function playTriangleBass(startTime, midiNote, duration) {
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    oscillator.type = 'triangle';
+    oscillator.frequency.value = midiToFrequency(midiNote);
+    bendPitch(oscillator);
+
+    rampEnvelope(gain, startTime, .26, .006, duration);
+    oscillator.connect(gain).connect(musicBus);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + duration + .1);
+  }
+
+  function playChipKick(startTime) {
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(180, startTime);
+    oscillator.frequency.exponentialRampToValueAtTime(46, startTime + .1);
+    bendPitch(oscillator);
+
+    rampEnvelope(gain, startTime, .5, .003, .17);
+    oscillator.connect(gain).connect(musicBus);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + .25);
+  }
+
+  // «Холодный» пэд: тихая pulse 50% с медленной атакой и тусклым фильтром.
+  function playChipPad(startTime, midiNotes, duration) {
+    const padFilter = audioCtx.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.value = 1100;
+    padFilter.connect(musicBus);
+
+    midiNotes.forEach(note => {
+      const oscillator = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      oscillator.setPeriodicWave(getPulseWave(.5));
+      oscillator.frequency.value = midiToFrequency(note);
+      bendPitch(oscillator);
+
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.exponentialRampToValueAtTime(.02, startTime + .6);
+      gain.gain.exponentialRampToValueAtTime(.012, startTime + duration * .8);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .3);
+      oscillator.connect(gain).connect(padFilter);
+      oscillator.start(startTime);
+      oscillator.stop(startTime + duration + .4);
+    });
+  }
+
+  const CHIP_SECTION_BARS = 8;       // секция из 8 тактов: 0 — только риф, 1 — риф + арпеджио, 2 — риф + лид, 3 — всё сразу
+  const CHIP_MOTIF_STEPS = STEPS_PER_BAR * 2;
+
+  // Планирует один 1/16-шаг SIDE B: пэд, бас, «чугги», арпеджио, лид и ударные.
+  function scheduleChipStep(track, stepIndex, time, stepDuration) {
+    const bar = Math.floor(stepIndex / STEPS_PER_BAR);
+    const positionInBar = stepIndex % STEPS_PER_BAR;
+    const section = Math.floor(bar / CHIP_SECTION_BARS) % 4;
+    const barRoot = track.rootNote + track.bars[bar % track.bars.length];
+
+    const isIntro = bar < INTRO_BARS;
+    const isOutro = bar >= track.barCount - OUTRO_BARS;
+    const drumsActive = !isIntro && !isOutro;
+    const barDuration = stepDuration * STEPS_PER_BAR;
+
+    if (positionInBar === 0 && bar % 2 === 0) {
+      playChipPad(time, [barRoot + 12, barRoot + 19, barRoot + 24], barDuration * 2);
+    }
+
+    if (drumsActive) {
+      if (positionInBar % 4 === 0) playTriangleBass(time, barRoot, stepDuration * 3.4);
+
+      const riffOffset = track.riff[positionInBar];
+      if (riffOffset !== null) playPulse(time, barRoot + 12 + riffOffset, stepDuration * 1.7, .25, .085);
+    }
+
+    if (isIntro || section === 1 || section === 3) {
+      const arpOffset = track.arp[positionInBar % track.arp.length];
+      playPulse(time, barRoot + 24 + arpOffset, stepDuration * 1.4, .125, .02);
+    }
+
+    if (bar >= MELODY_START_BAR && (section === 2 || section === 3)) {
+      const leadOffset = track.lead[(bar % 2) * STEPS_PER_BAR + positionInBar];
+      if (leadOffset !== null) playPulse(time, barRoot + 24 + leadOffset, stepDuration * 2.2, .25, .05, true);
+    }
+
+    if (drumsActive) {
+      if (track.kickSteps.includes(positionInBar)) playChipKick(time);
+      if (positionInBar === 4 || positionInBar === 12) playNoiseHit(time, 'bandpass', 2600, .2, .13, .6);
+      if (positionInBar === 14 && bar % 4 === 3) playNoiseHit(time, 'bandpass', 4200, .08, .4, 10); // «железный» удар
+      if (bar % 4 === 3 && positionInBar >= 12) playNoiseHit(time, 'bandpass', 2600, .1, .08, .6);    // малый барабан-филл
+      if (positionInBar % 2 === 0) playNoiseHit(time, 'highpass', 9500, positionInBar % 4 ? .02 : .032, .03);
+    }
+  }
+
+  // Какой планировщик звучит на кассете (cassette.engine).
+  const ENGINES = { lofi: scheduleLofiStep, chip: scheduleChipStep };
+
   const SCHEDULE_INTERVAL_MS = 25;
   const SCHEDULE_AHEAD_FOREGROUND_S = .2;
   const SCHEDULE_AHEAD_BACKGROUND_S = 1.5;    // в фоновой вкладке таймеры тормозят — планируем дальше вперёд
   const TRACK_GAP_S = 1.4;
 
   function runScheduler() {
-    if (playbackMode !== 'playing' || !audioCtx) return;
+    if (playbackMode !== 'playing' || !audioCtx || isSwapping) return;
 
     const scheduleAhead = document.hidden ? SCHEDULE_AHEAD_BACKGROUND_S : SCHEDULE_AHEAD_FOREGROUND_S;
 
     while (nextStepTime < audioCtx.currentTime + scheduleAhead) {
-      const track = TRACKS[state.trackIndex];
+      const track = getTrack();
       const stepDuration = 60 / track.bpm / 4;
       const swingOffset = state.step % 2 ? track.swingAmount * stepDuration : 0;
 
-      scheduleStep(track, state.step, nextStepTime + swingOffset, stepDuration);
+      ENGINES[cassette.engine](track, state.step, nextStepTime + swingOffset, stepDuration);
       nextStepTime += stepDuration;
       state.step++;
 
       if (state.step >= track.stepCount) {
-        state.trackIndex = (state.trackIndex + 1) % TRACKS.length;
+        state.trackIndex = (state.trackIndex + 1) % cassette.tracks.length;
         state.step = 0;
         nextStepTime += TRACK_GAP_S;
         renderTrackInfo();
@@ -462,7 +706,7 @@
 
     playbackMode = 'playing';
     nextStepTime = audioCtx.currentTime + .1;
-    fadeMusicBus(true);
+    if (!isSwapping) fadeMusicBus(true);  // при смене кассеты музыку включит resumeAfterSwap()
     requestWakeLock();
     renderStatus();
   }
@@ -506,8 +750,9 @@
   }
 
   function skipTrack(direction) {
+    if (isSwapping) return;
     initAudioEngine();
-    state.trackIndex = (state.trackIndex + direction + TRACKS.length) % TRACKS.length;
+    state.trackIndex = (state.trackIndex + direction + cassette.tracks.length) % cassette.tracks.length;
     state.step = 0;
     if (audioCtx) nextStepTime = audioCtx.currentTime + .15;
     renderTrackInfo();
@@ -548,7 +793,7 @@
   };
 
   document.addEventListener('keydown', event => {
-    if (event.code === 'Space' && event.target.tagName !== 'INPUT') {
+    if (event.code === 'Space' && event.target.tagName !== 'INPUT' && !event.target.closest('.shelf')) {
       event.preventDefault();
       byId('play').click();
     }
@@ -706,9 +951,9 @@
   }
 
   function renderTrackInfo() {
-    const track = TRACKS[state.trackIndex];
+    const track = getTrack();
     byId('tName').textContent = track.name;
-    byId('tNum').textContent = `${padZero(state.trackIndex + 1)}/${padZero(TRACKS.length)}`;
+    byId('tNum').textContent = `${padZero(state.trackIndex + 1)}/${padZero(cassette.tracks.length)}`;
     byId('tInfo').textContent = `${track.bpm} BPM · ${track.keyLabel}`;
 
     [...byId('playlist').children].forEach((item, index) => {
@@ -724,9 +969,18 @@
     } catch {}
   }
 
-  byId('playlist').innerHTML = TRACKS.map((track, index) => (
-    `<li data-i="${index}"><span>${padZero(index + 1)} · ${track.name}</span><span>${track.bpm} BPM · ${formatTrackTime(track.lengthSeconds)}</span></li>`
-  )).join('');
+  function renderPlaylist() {
+    byId('playlist').innerHTML = cassette.tracks.map((track, index) => (
+      `<li data-i="${index}"><span>${padZero(index + 1)} · ${track.name}</span><span>${track.bpm} BPM · ${formatTrackTime(track.lengthSeconds)}</span></li>`
+    )).join('');
+  }
+
+  // Внешний вид деки под текущую кассету: тема (CSS), буква стороны, подпись на наклейке.
+  function renderCassette() {
+    document.querySelector('.cassette').dataset.cassette = cassette.id;
+    byId('cBadge').textContent = cassette.badge;
+    byId('cSub').textContent = cassette.sub;
+  }
 
   byId('playlist').onclick = event => {
     const item = event.target.closest('li');
@@ -744,6 +998,9 @@
 
   // Текст подсказки под плеером — зависит от текущего режима и состояния смены.
   function buildHintMessage(now, breakRemainingMs) {
+    if (swapPhase === 'SELECT') {
+      return 'Выбери кассету: <b>←/→</b> и <b>Enter</b> (на телефоне — свайп и тап). <b>Esc</b> — оставить текущую. Таймер смены идёт.';
+    }
     if (playbackMode === 'stopped') {
       return state.playedMs
         ? `Смена на паузе: отработано <b>${formatMinutes(state.playedMs)}</b>. Жми PLAY, чтобы продолжить.`
@@ -776,7 +1033,7 @@
 
   function renderStatus() {
     const now = Date.now();
-    const track = TRACKS[state.trackIndex];
+    const track = getTrack();
 
     byId('sess').firstChild.textContent = formatHMS(state.playedMs);
     byId('shiftBar').style.width = `${Math.min(100, (state.playedMs / SHIFT_DURATION_MS) * 100)}%`;
@@ -788,7 +1045,7 @@
     byId('pauses').textContent = `${state.pauseCount} · ${Math.round(totalPauseMs / MINUTE_MS)}м`;
     byId('breaks').textContent = state.breakCount;
     byId('tTime').textContent = `${formatTrackTime((state.step / track.stepCount) * track.lengthSeconds)} / ${formatTrackTime(track.lengthSeconds)}`;
-    byId('state').textContent = STATUS_LABELS[playbackMode];
+    byId('state').textContent = swapPhase || STATUS_LABELS[playbackMode];
 
     const playButton = byId('play');
     playButton.classList.toggle('on', playbackMode === 'playing');
@@ -801,14 +1058,14 @@
 
   /* ================= Катушки кассеты ================= */
 
-  const LEFT_REEL_X = 112;
-  const RIGHT_REEL_X = 228;
-  const REEL_Y = 107;
-  const TAPE_LEFT_ANCHOR_X = 92;
-  const TAPE_RIGHT_ANCHOR_X = 248;
-  const TAPE_ANCHOR_Y = 172;
-  const REEL_RADIUS_MIN = 18;
-  const REEL_RADIUS_MAX = 44;
+  const LEFT_REEL_X = 108;
+  const RIGHT_REEL_X = 232;
+  const REEL_Y = 100;
+  const TAPE_LEFT_ANCHOR_X = 96;
+  const TAPE_RIGHT_ANCHOR_X = 244;
+  const TAPE_ANCHOR_Y = 162;
+  const REEL_RADIUS_MIN = 15;
+  const REEL_RADIUS_MAX = 34;
   const TAPE_LINEAR_SPEED = 140;   // скорость плёнки в px/сек, пересчитывается в угловую для каждой катушки
   const VU_METER_GAIN = 6;
   const RAD_TO_DEG = 180 / Math.PI;
@@ -826,13 +1083,15 @@
   drawHubSpokes(byId('hubR'));
 
   let reelAngles = [0, 0];
+  let reelSpeed = 1;          // 0..1, плавно догоняет reelSpeedTarget (торможение и разгон при смене кассеты)
+  let reelSpeedTarget = 1;
   let lastFrameAt = performance.now();
 
   function animateReels(timestamp) {
     const dt = (timestamp - lastFrameAt) / 1000;
     lastFrameAt = timestamp;
 
-    const track = TRACKS[state.trackIndex];
+    const track = getTrack();
     const progress = state.step / track.stepCount;
 
     // Плёнка перематывается с левой катушки на правую — радиус зависит от того, сколько плёнки осталось с каждой стороны.
@@ -845,9 +1104,10 @@
       `<path d="M${LEFT_REEL_X - leftRadius} ${REEL_Y} L${TAPE_LEFT_ANCHOR_X} ${TAPE_ANCHOR_Y} H${TAPE_RIGHT_ANCHOR_X} L${RIGHT_REEL_X + rightRadius} ${REEL_Y}"/>`;
 
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    reelSpeed += (reelSpeedTarget - reelSpeed) * Math.min(1, dt * (reelSpeedTarget ? 4 : 7));
     if (playbackMode === 'playing' && !reducedMotion) {
-      reelAngles[0] += (TAPE_LINEAR_SPEED / leftRadius) * dt * RAD_TO_DEG;
-      reelAngles[1] += (TAPE_LINEAR_SPEED / rightRadius) * dt * RAD_TO_DEG;
+      reelAngles[0] += (TAPE_LINEAR_SPEED / leftRadius) * dt * RAD_TO_DEG * reelSpeed;
+      reelAngles[1] += (TAPE_LINEAR_SPEED / rightRadius) * dt * RAD_TO_DEG * reelSpeed;
     }
     byId('hubL').setAttribute('transform', `translate(${LEFT_REEL_X} ${REEL_Y}) rotate(${reelAngles[0] % 360})`);
     byId('hubR').setAttribute('transform', `translate(${RIGHT_REEL_X} ${REEL_Y}) rotate(${reelAngles[1] % 360})`);
@@ -866,8 +1126,281 @@
   }
   requestAnimationFrame(animateReels);
 
+  /* ================= Смена кассеты ================= */
+
+  const TAPE_STOP_S = .6;
+  const TAPE_START_S = .5;
+  const TAPE_STOP_CENTS = -4800;    // на сколько «падает» высота при остановке ленты
+  const EJECT_MS = 380;
+  const INSERT_MS = 420;
+
+  // Смена кассеты нейтральна для смены: playbackMode не трогаем, поэтому tickTimer продолжает считать
+  // время и фокус-блок. Флаг только глушит планировщик музыки на время, пока кассета вынута.
+  let isSwapping = false;
+  let swapPhase = '';              // '' | 'EJECT' | 'SELECT' | 'LOADING' — показывается на LCD
+  let shelfSelectedId = null;
+  let resolveShelfChoice = null;
+
+  const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const deckCassetteSvg = () => document.querySelector('.cassette > svg');
+
+  // Остановка ленты: высота всех голосов плавно падает вместе с затуханием шины.
+  function tapeStopSound() {
+    if (!audioCtx) return;
+    if (tapeBend) {
+      const now = audioCtx.currentTime;
+      tapeBend.offset.cancelScheduledValues(now);
+      tapeBend.offset.setValueAtTime(tapeBend.offset.value, now);
+      tapeBend.offset.linearRampToValueAtTime(TAPE_STOP_CENTS, now + TAPE_STOP_S);
+    }
+    fadeMusicBus(false);
+  }
+
+  function tapeStartSound() {
+    if (!audioCtx || !tapeBend) return;
+    const now = audioCtx.currentTime;
+    tapeBend.offset.cancelScheduledValues(now);
+    tapeBend.offset.setValueAtTime(TAPE_STOP_CENTS, now);
+    tapeBend.offset.linearRampToValueAtTime(0, now + TAPE_START_S);
+  }
+
+  function resetTapeBend() {
+    if (!audioCtx || !tapeBend) return;
+    tapeBend.offset.cancelScheduledValues(audioCtx.currentTime);
+    tapeBend.offset.setValueAtTime(0, audioCtx.currentTime);
+  }
+
+  // Механический «клац» — идёт мимо шины музыки, которая в этот момент заглушена.
+  function playClack() {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const startTime = audioCtx.currentTime + .01;
+    playNoiseHit(startTime, 'bandpass', 1100, .3, .06, 1.2, masterGain);
+
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    oscillator.frequency.setValueAtTime(150, startTime);
+    oscillator.frequency.exponentialRampToValueAtTime(60, startTime + .07);
+    rampEnvelope(gain, startTime, .35, .002, .09);
+    oscillator.connect(gain).connect(masterGain);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + .15);
+  }
+
+  // Новая кассета: данные, настройки, шина музыки, вся отрисовка. Трек всегда с первого.
+  function applyCassette(id) {
+    const next = CASSETTES.find(item => item.id === id);
+    const changed = next.id !== cassette.id;
+    cassette = next;
+    if (changed) {
+      prefs.cassetteId = cassette.id;
+      savePrefs();
+      state.trackIndex = 0;
+      state.step = 0;
+      saveState();
+    }
+    if (audioCtx) buildMusicChain();
+    renderCassette();
+    renderPlaylist();
+    renderTrackInfo();
+  }
+
+  // Мини-копия деки для полки: тот же SVG, но с уникальными id (иначе градиенты берутся от чужой темы).
+  function buildShelfItem(item, index) {
+    const suffix = `-m${index}`;
+    const markup = deckCassetteSvg().outerHTML
+      .replace(/id="([^"]+)"/g, `id="$1${suffix}"`)
+      .replace(/url\(#([^)]+)\)/g, `url(#$1${suffix})`)
+      .replace(/href="#([^"]+)"/g, `href="#$1${suffix}"`);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'shelf-item cassette';
+    button.dataset.cassette = item.id;
+    button.dataset.id = item.id;
+    button.setAttribute('role', 'option');
+    button.setAttribute('aria-label', `Кассета SIDE ${item.badge}: ${item.sub}`);
+    button.innerHTML = markup;
+    button.querySelector('.t-badge').textContent = item.badge;
+    button.querySelector('.t-name').textContent = item.shelfName;
+    button.querySelector('.t-num').textContent = `${item.tracks.length} TRK`;
+    button.querySelector('.t-sub').textContent = item.sub;
+    return button;
+  }
+
+  function selectShelfItem(id, smooth = true) {
+    shelfSelectedId = id;
+    [...byId('shelf').children].forEach(node => {
+      const isSelected = node.dataset.id === id;
+      node.classList.toggle('sel', isSelected);
+      node.setAttribute('aria-selected', String(isSelected));
+      if (isSelected) {
+        node.focus({ preventScroll: true });
+        node.scrollIntoView({ inline: 'center', block: 'nearest', behavior: smooth && !prefersReducedMotion() ? 'smooth' : 'instant' });
+      }
+    });
+  }
+
+  function chooseFromShelf(id) {
+    if (resolveShelfChoice) resolveShelfChoice(id);
+    resolveShelfChoice = null;
+  }
+
+  // Свайп по полке на телефоне: выбранной считаем кассету, ближайшую к центру.
+  let shelfScrollTimer = 0;
+  byId('shelf').addEventListener('scroll', () => {
+    clearTimeout(shelfScrollTimer);
+    shelfScrollTimer = setTimeout(() => {
+      const shelf = byId('shelf');
+      const centerX = shelf.getBoundingClientRect().left + shelf.clientWidth / 2;
+      let nearest = null;
+      let nearestDistance = Infinity;
+      for (const node of shelf.children) {
+        const rect = node.getBoundingClientRect();
+        const distance = Math.abs(rect.left + rect.width / 2 - centerX);
+        if (distance < nearestDistance) {
+          nearest = node;
+          nearestDistance = distance;
+        }
+      }
+      if (nearest && nearest.dataset.id !== shelfSelectedId) {
+        shelfSelectedId = nearest.dataset.id;
+        [...shelf.children].forEach(node => node.classList.toggle('sel', node === nearest));
+      }
+    }, 80);
+  });
+
+  byId('shelf').addEventListener('click', event => {
+    const item = event.target.closest('.shelf-item');
+    if (item) chooseFromShelf(item.dataset.id);
+  });
+
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // Главный сценарий: ⏏ → остановка ленты → полка → выбор → вставка → разгон.
+  async function swapCassette() {
+    if (isSwapping) return;
+    isSwapping = true;
+    const deck = document.querySelector('.cassette');
+    const svg = deckCassetteSvg();
+    const shelf = byId('shelf');
+    let ejectAnimation = null;
+
+    try {
+      // 1. EJECT: лента тормозит, кассета выезжает вверх.
+      swapPhase = 'EJECT';
+      deck.classList.add('swapping');
+      renderStatus();
+      if (playbackMode === 'playing') tapeStopSound();
+      reelSpeedTarget = 0;
+
+      const reduced = prefersReducedMotion();
+      ejectAnimation = svg.animate(
+        reduced
+          ? [{ opacity: 1 }, { opacity: 0 }]
+          : [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-40%) rotate(-4deg)', opacity: 0 }],
+        { duration: reduced ? 150 : EJECT_MS, easing: 'ease-in', fill: 'forwards' },
+      );
+      await Promise.all([ejectAnimation.finished, wait(TAPE_STOP_S * 1000)]);
+      playClack();
+
+      // 2. Полка: ждём выбор. Esc или повторное E — оставить текущую.
+      shelf.replaceChildren(...CASSETTES.map(buildShelfItem));
+      shelf.hidden = false;
+      swapPhase = 'SELECT';
+      renderStatus();
+      selectShelfItem(cassette.id, false);
+      shelf.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? 100 : 200 });
+
+      const chosenId = await new Promise(resolve => { resolveShelfChoice = resolve; });
+
+      // 3. Вставка: данные и тема меняются, кассета «летит» с полки на место (FLIP) или проявляется (reduced motion).
+      swapPhase = 'LOADING';
+      renderStatus();
+      const chosenItem = [...shelf.children].find(node => node.dataset.id === chosenId);
+      const firstRect = chosenItem.getBoundingClientRect();
+
+      applyCassette(chosenId);
+      ejectAnimation.cancel();
+      ejectAnimation = null;
+      shelf.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150 }).finished.then(() => { shelf.hidden = true; });
+
+      let insertAnimation;
+      if (reduced) {
+        insertAnimation = svg.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+      } else {
+        const lastRect = svg.getBoundingClientRect();
+        const dx = firstRect.left - lastRect.left;
+        const dy = firstRect.top - lastRect.top;
+        const sx = firstRect.width / lastRect.width;
+        const sy = firstRect.height / lastRect.height;
+        insertAnimation = svg.animate(
+          [{ transformOrigin: '0 0', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` }, { transformOrigin: '0 0', transform: 'none' }],
+          { duration: INSERT_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' },
+        );
+      }
+      await insertAnimation.finished;
+      playClack();
+      reelSpeedTarget = 1;
+      await wait(250);
+    } finally {
+      // Что бы ни случилось по дороге, деку возвращаем в рабочее состояние.
+      if (ejectAnimation) ejectAnimation.cancel();
+      reelSpeedTarget = 1;
+      shelf.hidden = true;
+      deck.classList.remove('swapping');
+      resolveShelfChoice = null;
+      swapPhase = '';
+      isSwapping = false;
+      resumeAfterSwap();
+      renderStatus();
+    }
+  }
+
+  // Если до смены играло — музыка возобновляется сама (с «разгоном» ленты); на паузе и перерыве остаётся тишина.
+  function resumeAfterSwap() {
+    if (!audioCtx) return;
+    if (playbackMode === 'playing') {
+      nextStepTime = audioCtx.currentTime + .15;
+      tapeStartSound();
+      fadeMusicBus(true);
+    } else {
+      resetTapeBend();
+    }
+  }
+
+  byId('eject').onclick = swapCassette;
+  document.querySelector('.cassette > svg').addEventListener('click', swapCassette);
+
+  document.addEventListener('keydown', event => {
+    if (event.target.tagName === 'INPUT' || event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (event.code === 'KeyE') {
+      event.preventDefault();
+      if (!isSwapping) swapCassette();
+      else if (swapPhase === 'SELECT') chooseFromShelf(cassette.id);
+      return;
+    }
+    if (swapPhase !== 'SELECT') return;
+
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      chooseFromShelf(cassette.id);
+    } else if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+      event.preventDefault();
+      const ids = CASSETTES.map(item => item.id);
+      const step = event.code === 'ArrowLeft' ? -1 : 1;
+      selectShelfItem(ids[(ids.indexOf(shelfSelectedId) + step + ids.length) % ids.length]);
+    } else if (event.code === 'Enter') {
+      event.preventDefault();
+      chooseFromShelf(shelfSelectedId);
+    }
+  });
+
+
   /* ================= Инициализация ================= */
 
+  renderPlaylist();
+  renderCassette();
   renderTrackInfo();
   renderStatus();
 
