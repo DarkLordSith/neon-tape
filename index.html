@@ -14,7 +14,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Share+Tech+Mono&family=Caveat:wght@700&family=Big+Shoulders+Stencil:wght@800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Share+Tech+Mono&family=Caveat:wght@700&family=Big+Shoulders+Stencil:wght@800&family=Cormorant+Garamond:ital,wght@1,700&family=Press+Start+2P&family=Orbitron:wght@800&family=Syncopate:wght@700&family=Special+Elite&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -111,6 +111,7 @@
       <button id="prev" aria-label="Предыдущий трек">◀◀</button>
       <button id="play" class="main" aria-label="Играть">▶ PLAY</button>
       <button id="next" aria-label="Следующий трек">▶▶</button>
+      <button id="call" aria-label="Созвон: заглушить музыку (M)" aria-pressed="false" title="Созвон: музыка молчит, смена идёт (M)">☎</button>
       <button id="brk">ПЕРЕРЫВ</button>
     </div>
     <label class="vol" for="vol">VOL <input id="vol" type="range" min="0" max="100" value="70"></label>
@@ -121,7 +122,8 @@
   <ul class="playlist" id="playlist"></ul>
 
   <div class="foot">
-    <span>Блок 50 мин · перерыв 10 мин · каждый 4-й 20 мин</span>
+    <div class="rhythm" id="rhythm" role="radiogroup" aria-label="Ритм фокуса: блок/перерыв, минуты"></div>
+    <span id="rhythmInfo"></span>
     <button class="ghost" id="reset">Новая смена</button>
   </div>
 </main>

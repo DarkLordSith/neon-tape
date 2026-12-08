@@ -5,13 +5,31 @@
   const HOUR_MS = 60 * MINUTE_MS;
 
   const SHIFT_DURATION_MS = 8 * HOUR_MS;      // длительность смены
-  const FOCUS_BLOCK_MS = 50 * MINUTE_MS;      // блок фокуса до перерыва
   const LONG_PAUSE_MS = 5 * MINUTE_MS;        // пауза такой длины засчитывается как перерыв
-  const SNOOZE_MS = 10 * MINUTE_MS;           // на сколько откладывается напоминание о перерыве
-
-  const SHORT_BREAK_MS = 10 * MINUTE_MS;
-  const LONG_BREAK_MS = 20 * MINUTE_MS;
+  const SNOOZE_MS = 10 * MINUTE_MS;           // «Ещё 10 минут»
+  const FLOW_SNOOZE_MS = 25 * MINUTE_MS;      // «В потоке»: откладывает напоминание дольше
+  const FLOW_CEILING_MS = 2 * HOUR_MS;        // дольше 2 часов подряд без перерыва «В потоке» недоступно
   const LONG_BREAK_EVERY = 4;                 // каждый 4-й перерыв — длинный
+
+  // Ритм фокуса: блок работы, короткий и длинный перерыв (минуты). По умолчанию 50/10.
+  const RHYTHMS = [
+    { id: '25-5', focusMin: 25, shortBreakMin: 5, longBreakMin: 10 },
+    { id: '50-10', focusMin: 50, shortBreakMin: 10, longBreakMin: 20 },
+    { id: '75-15', focusMin: 75, shortBreakMin: 15, longBreakMin: 30 },
+    { id: '90-20', focusMin: 90, shortBreakMin: 20, longBreakMin: 40 },
+  ];
+  const DEFAULT_RHYTHM_ID = '50-10';
+
+  // Предложение ритма (8.3). Для проверки поставь RHYTHM_SUGGEST_MIN_DAYS = 1.
+  const RHYTHM_SUGGEST_MIN_DAYS = 3;          // сколько последних дней с данными анализируем
+  const RHYTHM_STRETCH_THRESHOLD_MS = 20 * MINUTE_MS;  // блок в среднем растягивается на столько и больше
+  const RHYTHM_EARLY_MARGIN_MS = 5 * MINUTE_MS;        // перерыв раньше напоминания минимум на столько — «ранний»
+  const RHYTHM_EARLY_SHARE = .5;              // доля ранних блоков для предложения короче
+  const RHYTHM_MIN_BLOCK_MS = 10 * MINUTE_MS; // блоки короче в историю не пишем
+  const RHYTHM_MIN_EARLY_BLOCKS = 3;
+  const RHYTHM_SUGGEST_COOLDOWN_MS = 7 * 24 * HOUR_MS;   // предложение не чаще раза в неделю
+  const RHYTHM_DECLINE_MEMORY_MS = 30 * 24 * HOUR_MS;    // отказ от этого же ритма помним
+  const RHYTHM_HISTORY_DAYS = 14;
 
   const STORAGE_KEY = 'neon-tape-v1';
   const STEPS_PER_BAR = 16;
@@ -157,10 +175,122 @@
     { name: 'FUNKENFLUG',    bpm: 108, rootNote: 41, keyLabel: 'F PHR', bars: CHIP_BARS.climb,  riff: CHIP_RIFFS.a, arp: CHIP_ARPS.b, lead: CHIP_LEADS.c, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
   ];
 
+  /* ---------- SIDE C · AMBIENT: движок lofi без ударных, длинные пэды, редкие ноты ---------- */
+  const AMBIENT_RAW_TRACKS = [
+    { name: 'SLOW HORIZON',   bpm: 62, rootNote: 50, keyLabel: 'D MAJ', scaleMode: 'maj', swingAmount: 0, chordProgression: [[0, 'maj7'], [5, 'maj7'], [9, 'min7'], [7, 'dom7']], chordBars: 2, padAttack: .9, drums: false, bassSteps: [0], bassLengthSteps: 14, leadDensity: .05 },
+    { name: 'GLASS FIELD',    bpm: 66, rootNote: 53, keyLabel: 'F MAJ', scaleMode: 'maj', swingAmount: 0, chordProgression: [[0, 'maj7'], [9, 'min7'], [2, 'min7'], [7, 'dom7']], chordBars: 2, padAttack: 1.1, drums: false, bassSteps: [0], bassLengthSteps: 14, leadDensity: .04 },
+    { name: 'TIDAL DRIFT',    bpm: 60, rootNote: 48, keyLabel: 'C MAJ', scaleMode: 'maj', swingAmount: 0, chordProgression: [[0, 'maj7'], [4, 'min7'], [5, 'maj7'], [2, 'min7']], chordBars: 2, padAttack: 1.2, drums: false, bassSteps: [0], bassLengthSteps: 14, leadDensity: .06 },
+    { name: 'MOONLIT STATIC', bpm: 64, rootNote: 57, keyLabel: 'A MIN', scaleMode: 'min', swingAmount: 0, chordProgression: [[0, 'min7'], [8, 'maj7'], [5, 'maj7'], [7, 'min7']], chordBars: 2, padAttack: 1, drums: false, bassSteps: [0], bassLengthSteps: 14, leadDensity: .05 },
+    { name: 'QUIET ORBIT',    bpm: 70, rootNote: 55, keyLabel: 'G MIN', scaleMode: 'min', swingAmount: 0, chordProgression: [[0, 'min7'], [5, 'min7'], [8, 'maj7'], [3, 'maj7']], chordBars: 2, padAttack: .8, drums: false, bassSteps: [0], bassLengthSteps: 14, leadDensity: .05 },
+  ];
+
+  /* ---------- SIDE D · ARCADE: светлый мажорный чиптюн на движке chip (те же pulse/triangle/noise) ----------
+   * Все аккорды тактов мажорные, поэтому мотивы строятся от мажорной пентатоники корня такта. */
+  const ARCADE_BARS = {
+    rise:   [0, 0, 5, 5, 7, 7, 0, 0],
+    lift:   [0, 0, -2, -2, 5, 5, 7, 7],
+    bounce: [0, 5, 0, 7, 0, 5, 7, 0],
+  };
+  const ARCADE_RIFFS = {
+    a: [0, null, 12, null, 7, null, 12, null, 0, null, 12, null, 7, null, 12, 4],
+    b: [0, 12, null, 12, 0, 12, null, 7, 0, 12, null, 12, 7, null, 12, null],
+    c: [0, null, 7, null, 12, null, 7, null, 4, null, 7, null, 12, null, 16, null],
+  };
+  const ARCADE_ARPS = {
+    a: [0, 4, 7, 12, 7, 4, 7, 12],
+    b: [0, 7, 4, 12, 7, 16, 12, 7],
+    c: [12, 7, 4, 0, 4, 7, 12, 16],
+  };
+  const ARCADE_LEADS = {
+    a: [12, null, 16, null, 19, null, 16, null, 14, null, null, null, 12, null, null, null,
+        12, null, 16, null, 19, null, 21, null, 19, null, 16, null, null, null, null, null],
+    b: [7, null, 12, null, 16, null, 19, null, 21, null, 19, null, 16, null, 12, null,
+        14, null, 16, null, 19, null, 16, null, 14, null, 12, null, null, null, null, null],
+    c: [19, null, null, 19, 21, null, 19, null, 16, null, 12, null, 16, null, null, null,
+        19, null, null, 19, 24, null, 21, null, 19, null, 16, null, 12, null, null, null],
+  };
+  const ARCADE_STYLE = {
+    padIntervals: [12, 16, 19],
+    riffDuty: .5,
+    riffLevel: .06,
+    arpDuty: .25,
+    arpLevel: .028,
+    bassSteps: [0, 3, 6, 8, 11, 14],
+    bassLength: 2,
+    metal: false,
+    swingAmount: 0,
+  };
+  const ARCADE_RAW_TRACKS = [
+    { name: 'PIXEL SUNRISE', bpm: 128, rootNote: 36, keyLabel: 'C MAJ', bars: ARCADE_BARS.rise,   riff: ARCADE_RIFFS.a, arp: ARCADE_ARPS.a, lead: ARCADE_LEADS.a, kickSteps: [0, 8],        ...ARCADE_STYLE },
+    { name: 'COIN RUSH',     bpm: 140, rootNote: 43, keyLabel: 'G MAJ', bars: ARCADE_BARS.lift,   riff: ARCADE_RIFFS.b, arp: ARCADE_ARPS.b, lead: ARCADE_LEADS.c, kickSteps: [0, 4, 8, 12], ...ARCADE_STYLE },
+    { name: 'LEVEL UP',      bpm: 132, rootNote: 41, keyLabel: 'F MAJ', bars: ARCADE_BARS.bounce, riff: ARCADE_RIFFS.c, arp: ARCADE_ARPS.c, lead: ARCADE_LEADS.b, kickSteps: [0, 6, 8],     ...ARCADE_STYLE },
+    { name: 'BONUS STAGE',   bpm: 124, rootNote: 38, keyLabel: 'D MAJ', bars: ARCADE_BARS.rise,   riff: ARCADE_RIFFS.b, arp: ARCADE_ARPS.a, lead: ARCADE_LEADS.b, kickSteps: [0, 8, 10],    ...ARCADE_STYLE },
+    { name: 'HIGH SCORE',    bpm: 136, rootNote: 45, keyLabel: 'A MAJ', bars: ARCADE_BARS.lift,   riff: ARCADE_RIFFS.a, arp: ARCADE_ARPS.b, lead: ARCADE_LEADS.a, kickSteps: [0, 6, 8, 14], ...ARCADE_STYLE },
+  ];
+
+  /* ---------- SIDE E · SYNTHWAVE: пилообразные тембры, арпеджио, гейтед-ударные, реверб ----------
+   *   chords — [смещение от тоники, 'min' | 'maj'], каждый аккорд держится 2 такта
+   *   arp    — индекс тона аккорда [корень, терция, квинта, октава] на каждый из 16 шагов
+   *   lead   — мотив на 2 такта, полутоны от тоники (натуральный минор) */
+  const SYNTH_CHORDS = {
+    a: [[0, 'min'], [8, 'maj'], [3, 'maj'], [10, 'maj']],
+    b: [[0, 'min'], [10, 'maj'], [8, 'maj'], [10, 'maj']],
+    c: [[0, 'min'], [5, 'min'], [8, 'maj'], [10, 'maj']],
+    d: [[8, 'maj'], [10, 'maj'], [0, 'min'], [0, 'min']],
+    e: [[0, 'min'], [3, 'maj'], [5, 'min'], [8, 'maj']],
+  };
+  const SYNTH_ARPS = {
+    a: [0, 1, 2, 3, 2, 1, 2, 3, 0, 1, 2, 3, 2, 1, 2, 1],
+    b: [0, 2, 1, 3, 0, 2, 1, 3, 0, 2, 1, 3, 2, 3, 1, 2],
+    c: [3, 2, 1, 0, 1, 2, 3, 2, 3, 2, 1, 0, 1, 2, 3, 1],
+  };
+  const SYNTH_LEADS = {
+    a: [7, null, null, 8, null, 7, null, 3, 5, null, null, null, null, null, null, null,
+        7, null, null, 10, null, 8, null, 7, 12, null, null, null, 10, null, null, null],
+    b: [12, null, 10, null, 8, null, 7, null, null, null, 5, null, 7, null, null, null,
+        12, null, 10, null, 8, null, 10, null, 7, null, null, null, null, null, null, null],
+    c: [3, null, 7, null, 10, null, 12, null, 10, null, 7, null, null, null, 5, null,
+        3, null, 7, null, 12, null, 15, null, 14, null, 12, null, 10, null, null, null],
+  };
+  const SYNTH_RAW_TRACKS = [
+    { name: 'MIDNIGHT TOLL',  bpm: 100, rootNote: 33, keyLabel: 'A MIN', chords: SYNTH_CHORDS.a, arp: SYNTH_ARPS.a, lead: SYNTH_LEADS.a, kickSteps: [0, 8, 10],    swingAmount: 0 },
+    { name: 'CHROME HORIZON', bpm: 110, rootNote: 36, keyLabel: 'C MIN', chords: SYNTH_CHORDS.b, arp: SYNTH_ARPS.b, lead: SYNTH_LEADS.b, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'LASER PALMS',    bpm: 116, rootNote: 38, keyLabel: 'D MIN', chords: SYNTH_CHORDS.c, arp: SYNTH_ARPS.c, lead: SYNTH_LEADS.c, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'TAIL LIGHTS',    bpm: 96,  rootNote: 40, keyLabel: 'E MIN', chords: SYNTH_CHORDS.d, arp: SYNTH_ARPS.a, lead: SYNTH_LEADS.b, kickSteps: [0, 8],        swingAmount: 0 },
+    { name: 'GLASS COAST',    bpm: 108, rootNote: 35, keyLabel: 'B MIN', chords: SYNTH_CHORDS.e, arp: SYNTH_ARPS.b, lead: SYNTH_LEADS.c, kickSteps: [0, 6, 8, 14], swingAmount: 0 },
+  ];
+
+  /* ---------- SIDE F · DUB TECHNO: аккордовые стабы с эхо, глубокий кик, без мелодии ----------
+   *   bars      — смещение корня аккорда (полутоны от тоники) на каждый из 8 тактов
+   *   stab      — состав аккорда над тоникой; stabSteps — шаги такта со стабом
+   *   cutoffBase/cutoffDepth — фильтр стаба медленно «дышит» от тактов к тактам */
+  const DUB_RAW_TRACKS = [
+    { name: 'SUBMERGED',     bpm: 120, rootNote: 45, keyLabel: 'A MIN', bars: [0, 0, 0, 0, 0, 0, -2, -2], stab: [0, 3, 7, 10],     stabSteps: [2, 6, 10, 14], cutoffBase: 900,  cutoffDepth: 900,  kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'FOG SIGNAL',    bpm: 122, rootNote: 43, keyLabel: 'G MIN', bars: [0, 0, 0, 0, 3, 3, 0, 0],   stab: [0, 3, 7, 10, 14], stabSteps: [6, 14],        cutoffBase: 700,  cutoffDepth: 1100, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'CONCRETE HALL', bpm: 121, rootNote: 41, keyLabel: 'F MIN', bars: [0, 0, -4, -4, 0, 0, 3, 3], stab: [0, 3, 7, 10],     stabSteps: [3, 10],        cutoffBase: 1000, cutoffDepth: 800,  kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'WARM STATIC',   bpm: 123, rootNote: 38, keyLabel: 'D MIN', bars: [0, 0, 0, 0, -2, -2, -2, -2], stab: [0, 3, 7, 10, 14], stabSteps: [2, 7, 10],  cutoffBase: 800,  cutoffDepth: 1000, kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+    { name: 'DEEP DOCK',     bpm: 124, rootNote: 40, keyLabel: 'E MIN', bars: [0, 0, 0, 0, 5, 5, 0, 0],   stab: [0, 3, 7, 10],     stabSteps: [5, 13],        cutoffBase: 750,  cutoffDepth: 950,  kickSteps: [0, 4, 8, 12], swingAmount: 0 },
+  ];
+
+  /* ---------- SIDE G · RAIN ROOM: дождь и гул кафе (фильтрованный шум) + редкие ноты пианино ----------
+   *   rainLevel/patterLevel/murmurLevel — громкость слоёв шума; dropChance — шанс капли на каждый 1/16-шаг
+   *   pianoDensity — шанс ноты на каждую долю; motif — полутоны от rootNote+12, играются по кругу */
+  const RAIN_RAW_TRACKS = [
+    { name: 'WINDOW SEAT',  bpm: 60, rootNote: 48, keyLabel: 'C MAJ', swingAmount: 0, rainLevel: .05,  patterLevel: .014, murmurLevel: .012, dropChance: .08, pianoDensity: .16, motif: [0, 4, 7, 9, 7, 4, 2, 0, 4, 7, 12, 9, 7, 4, 2, 4] },
+    { name: 'LAST TRAM',    bpm: 56, rootNote: 50, keyLabel: 'D MIN', swingAmount: 0, rainLevel: .065, patterLevel: .02,  murmurLevel: 0,    dropChance: .12, pianoDensity: .12, motif: [0, 3, 7, 10, 7, 5, 3, 0, 5, 7, 10, 12, 10, 7, 3, 5] },
+    { name: 'WET ASPHALT',  bpm: 64, rootNote: 53, keyLabel: 'F MAJ', swingAmount: 0, rainLevel: .08,  patterLevel: .026, murmurLevel: 0,    dropChance: .18, pianoDensity: .1,  motif: [7, 4, 2, 0, 2, 4, 7, 9, 4, 2, 0, -3, 0, 2, 4, 2] },
+    { name: 'KETTLE HUM',   bpm: 58, rootNote: 55, keyLabel: 'G MAJ', swingAmount: 0, rainLevel: .03,  patterLevel: .01,  murmurLevel: .03,  dropChance: .05, pianoDensity: .14, motif: [0, 2, 4, 7, 4, 2, 0, -3, 2, 4, 7, 9, 7, 4, 2, 0] },
+  ];
+
   // Кассета = данные (треки, движок) + подпись на наклейке. Цвета и шрифт — в style.css по [data-cassette].
   const CASSETTES = [
     { id: 'lofi', badge: 'A', shelfName: 'LOFI SHIFT', sub: 'LOFI · C-60 · TYPE I', engine: 'lofi', tracks: RAW_TRACKS.map(withDerivedTiming) },
     { id: 'industrial', badge: 'B', shelfName: 'INDUSTRIAL', sub: 'INDUSTRIAL · C-60 · TYPE II', engine: 'chip', tracks: CHIP_RAW_TRACKS.map(withDerivedTiming) },
+    { id: 'ambient', badge: 'C', shelfName: 'AMBIENT', sub: 'AMBIENT · C-60 · TYPE I', engine: 'lofi', tracks: AMBIENT_RAW_TRACKS.map(withDerivedTiming) },
+    { id: 'arcade', badge: 'D', shelfName: 'ARCADE', sub: 'CHIPTUNE · C-60 · TYPE II', engine: 'chip', tracks: ARCADE_RAW_TRACKS.map(withDerivedTiming) },
+    { id: 'synthwave', badge: 'E', shelfName: 'SYNTHWAVE', sub: 'SYNTHWAVE · C-90 · TYPE II', engine: 'synth', tracks: SYNTH_RAW_TRACKS.map(withDerivedTiming) },
+    { id: 'dubtechno', badge: 'F', shelfName: 'DUB TECHNO', sub: 'DUB TECHNO · C-90 · TYPE IV', engine: 'dub', tracks: DUB_RAW_TRACKS.map(withDerivedTiming) },
+    { id: 'rain', badge: 'G', shelfName: 'RAIN ROOM', sub: 'RAIN · C-60 · TYPE I', engine: 'noise', tracks: RAIN_RAW_TRACKS.map(withDerivedTiming) },
   ];
 
   /* ================= Состояние смены ================= */
@@ -179,6 +309,7 @@
       trackIndex: 0,
       step: 0,
       snoozeUntil: 0,
+      snoozeCount: 0,           // сколько раз за текущий блок отложено напоминание (для истории ритма)
     };
   }
 
@@ -220,6 +351,12 @@
   }
 
   let prefs = loadPrefs();
+  // Неизвестный ритм из сохранения (чужая версия, ручная правка) откатываем на 50/10.
+  const getRhythm = () => RHYTHMS.find(item => item.id === prefs.rhythmId) || RHYTHMS.find(item => item.id === DEFAULT_RHYTHM_ID);
+  const getFocusBlockMs = () => getRhythm().focusMin * MINUTE_MS;
+  const getShortBreakMs = () => getRhythm().shortBreakMin * MINUTE_MS;
+  const getLongBreakMs = () => getRhythm().longBreakMin * MINUTE_MS;
+  const getNextBreakMs = () => ((state.breakCount + 1) % LONG_BREAK_EVERY === 0 ? getLongBreakMs() : getShortBreakMs());
   let cassette = CASSETTES.find(item => item.id === prefs.cassetteId) || CASSETTES[0];
   const getTrack = () => cassette.tracks[state.trackIndex];
 
@@ -240,7 +377,12 @@
 
   /* ================= Аудиодвижок ================= */
 
-  let audioCtx, masterGain, musicBus, tapeToneFilter, levelAnalyser, echoDelay, wowFlutterGain, noiseBuffer, tapeHiss, tapeBend;
+  const RAIN_LOOP_SECONDS = 8;
+  const REVERB_SECONDS = 1.4;
+  const REVERB_SEND_LEVEL = .22;
+  const DUB_ECHO_FEEDBACK = .55;   // эхо с обратной связью: не выше .6, иначе уходит в самовозбуждение
+
+  let audioCtx, masterGain, musicBus, tapeToneFilter, levelAnalyser, echoDelay, wowFlutterGain, noiseBuffer, rainBuffer, tapeBend;
   let nextStepTime = 0;
 
   const midiToFrequency = midiNote => 440 * Math.pow(2, (midiNote - 69) / 12);
@@ -286,6 +428,11 @@
     const noiseData = noiseBuffer.getChannelData(0);
     for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 2 - 1;
 
+    // Дождю нужен длинный шум без слышимого повтора петли.
+    rainBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * RAIN_LOOP_SECONDS, audioCtx.sampleRate);
+    const rainData = rainBuffer.getChannelData(0);
+    for (let i = 0; i < rainData.length; i++) rainData[i] = Math.random() * 2 - 1;
+
     buildMusicChain();
   }
 
@@ -294,44 +441,125 @@
    * отключаем целиком, и всё, что уже запланировано на ней (хвосты аккордов, эхо), замолкает
    * разом, а не вылезает после вставки новой кассеты.
    */
+  // Параметры шины для каждого движка: тон-фильтр, эхо и дополнительные слои (шипение, дождь, реверб).
+  const ENGINE_CHAINS = {
+    lofi:  { toneHz: 3800,  echoSeconds: .42, echoFeedback: .33, echoCutoffHz: 1800, hiss: true },
+    chip:  { toneHz: 9500,  echoSeconds: .27, echoFeedback: .25, echoCutoffHz: 3200 },
+    noise: { toneHz: 7000,  echoSeconds: .5,  echoFeedback: .3,  echoCutoffHz: 2200, rain: true },
+    synth: { toneHz: 11000, echoSeconds: .36, echoFeedback: .38, echoCutoffHz: 3600, reverb: true },
+    dub:   { toneHz: 6500,  echoSeconds: .38, echoFeedback: DUB_ECHO_FEEDBACK, echoCutoffHz: 1500 },
+  };
+
+  let chainSources = [];      // всё, что играет непрерывно на шине (шум, LFO): гасим при пересборке
+  let reverbSend, rainLayer;
+
+  // Короткий затухающий шум — «комната» для реверба.
+  function createReverbImpulse(seconds) {
+    const length = Math.floor(audioCtx.sampleRate * seconds);
+    const impulse = audioCtx.createBuffer(2, length, audioCtx.sampleRate);
+    for (let channel = 0; channel < 2; channel++) {
+      const data = impulse.getChannelData(channel);
+      for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 2.4);
+    }
+    return impulse;
+  }
+
+  function startChainNoise(buffer, offsetSeconds) {
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.start(0, offsetSeconds);
+    chainSources.push(source);
+    return source;
+  }
+
   function buildMusicChain() {
     if (musicBus) musicBus.disconnect();
-    if (tapeHiss) {
-      try { tapeHiss.stop(); } catch {}
-      tapeHiss = null;
-    }
-    const isChip = cassette.engine === 'chip';
+    chainSources.forEach(source => { try { source.stop(); } catch {} });
+    chainSources = [];
+    reverbSend = null;
+    rainLayer = null;
+    const config = ENGINE_CHAINS[cassette.engine];
 
     // Шина глушится fadeMusicBus() на паузе и включается при игре.
     musicBus = audioCtx.createGain();
     musicBus.gain.value = 0;
     musicBus.connect(tapeToneFilter);
-    tapeToneFilter.frequency.value = isChip ? 9500 : 3800;
+    tapeToneFilter.frequency.value = config.toneHz;
 
-    // Короткий фидбэк-дилей для партии лида.
+    // Короткий фидбэк-дилей для партии лида (у dub — для аккордовых стабов; фидбэк ограничен DUB_ECHO_FEEDBACK).
     echoDelay = audioCtx.createDelay(1.5);
-    echoDelay.delayTime.value = isChip ? .27 : .42;
+    echoDelay.delayTime.value = config.echoSeconds;
     const echoFeedback = audioCtx.createGain();
-    echoFeedback.gain.value = isChip ? .25 : .33;
+    echoFeedback.gain.value = config.echoFeedback;
     const echoFilter = audioCtx.createBiquadFilter();
     echoFilter.type = 'lowpass';
-    echoFilter.frequency.value = isChip ? 3200 : 1800;
+    echoFilter.frequency.value = config.echoCutoffHz;
     echoDelay.connect(echoFilter).connect(echoFeedback).connect(echoDelay);
     echoFilter.connect(musicBus);
 
-    // Постоянный шум плёнки — только у лофи; у цифрового чипа его нет.
-    if (!isChip) {
-      tapeHiss = audioCtx.createBufferSource();
-      tapeHiss.buffer = noiseBuffer;
-      tapeHiss.loop = true;
+    // Постоянный шум плёнки — только у лофи; у цифровых движков его нет.
+    if (config.hiss) {
+      const tapeHiss = startChainNoise(noiseBuffer, 0);
       const hissFilter = audioCtx.createBiquadFilter();
       hissFilter.type = 'highpass';
       hissFilter.frequency.value = 4000;
       const hissGain = audioCtx.createGain();
       hissGain.gain.value = .012;
       tapeHiss.connect(hissFilter).connect(hissGain).connect(musicBus);
-      tapeHiss.start();
     }
+
+    if (config.reverb) {
+      const convolver = audioCtx.createConvolver();
+      convolver.buffer = createReverbImpulse(REVERB_SECONDS);
+      reverbSend = audioCtx.createGain();
+      reverbSend.gain.value = REVERB_SEND_LEVEL;
+      const reverbReturn = audioCtx.createGain();
+      reverbReturn.gain.value = 1;
+      reverbSend.connect(convolver).connect(reverbReturn).connect(musicBus);
+    }
+
+    if (config.rain) buildRainLayer();
+  }
+
+  // Дождь и гул кафе: фильтрованный шум. Громкость слоёв задаёт каждый трек (applyRainTrack).
+  function buildRainLayer() {
+    const rainGain = audioCtx.createGain();
+    rainGain.gain.value = 0;
+    const rainHigh = audioCtx.createBiquadFilter();
+    rainHigh.type = 'highpass';
+    rainHigh.frequency.value = 700;
+    const rainLow = audioCtx.createBiquadFilter();
+    rainLow.type = 'lowpass';
+    rainLow.frequency.value = 7500;
+    startChainNoise(rainBuffer, 0).connect(rainHigh).connect(rainLow).connect(rainGain).connect(musicBus);
+
+    const patterGain = audioCtx.createGain();
+    patterGain.gain.value = 0;
+    const patterBand = audioCtx.createBiquadFilter();
+    patterBand.type = 'bandpass';
+    patterBand.frequency.value = 2200;
+    patterBand.Q.value = .5;
+    startChainNoise(rainBuffer, 3.1).connect(patterBand).connect(patterGain).connect(musicBus);
+
+    const murmurGain = audioCtx.createGain();
+    murmurGain.gain.value = 0;
+    const murmurBand = audioCtx.createBiquadFilter();
+    murmurBand.type = 'bandpass';
+    murmurBand.frequency.value = 420;
+    murmurBand.Q.value = .8;
+    startChainNoise(rainBuffer, 5.3).connect(murmurBand).connect(murmurGain).connect(musicBus);
+
+    // Медленная «дыхательная» модуляция гула, чтобы он не звучал статичным.
+    const murmurLfo = audioCtx.createOscillator();
+    murmurLfo.frequency.value = .11;
+    const murmurLfoDepth = audioCtx.createGain();
+    murmurLfoDepth.gain.value = .35;
+    murmurLfo.connect(murmurLfoDepth).connect(murmurGain.gain);
+    murmurLfo.start();
+    chainSources.push(murmurLfo);
+
+    rainLayer = { rainGain, patterGain, murmurGain };
   }
 
   // Подключает голос к общему «тормозу ленты».
@@ -346,7 +574,7 @@
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackTime + decayTime);
   }
 
-  function playChord(startTime, midiNotes, duration) {
+  function playChord(startTime, midiNotes, duration, attackTime = .04) {
     const chordFilter = audioCtx.createBiquadFilter();
     chordFilter.type = 'lowpass';
     chordFilter.frequency.value = 1500;
@@ -364,7 +592,7 @@
         bendPitch(oscillator);
 
         gain.gain.setValueAtTime(0.0001, startTime);
-        gain.gain.exponentialRampToValueAtTime(isHarmonyVoice ? .018 : .045, startTime + .04);
+        gain.gain.exponentialRampToValueAtTime(isHarmonyVoice ? .018 : .045, startTime + attackTime);
         gain.gain.exponentialRampToValueAtTime(isHarmonyVoice ? .006 : .018, startTime + duration * .7);
         gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .4);
 
@@ -462,19 +690,22 @@
   function scheduleLofiStep(track, stepIndex, time, stepDuration) {
     const bar = Math.floor(stepIndex / STEPS_PER_BAR);
     const positionInBar = stepIndex % STEPS_PER_BAR;
-    const [degree, chordQuality] = track.chordProgression[bar % track.chordProgression.length];
+    // Необязательные параметры трека (по умолчанию — обычный лофи): chordBars — сколько тактов держится аккорд,
+    // padAttack — медленная атака пэда, drums: false — без ударных, bassLengthSteps — длина баса в шагах.
+    const chordBars = track.chordBars || 1;
+    const [degree, chordQuality] = track.chordProgression[Math.floor(bar / chordBars) % track.chordProgression.length];
 
     let root = track.rootNote + degree;
     if (root > track.rootNote + 6) root -= 12; // держим корень аккорда в пределах одной октавы
 
-    const drumsActive = bar >= INTRO_BARS && bar < track.barCount - OUTRO_BARS;
+    const drumsActive = track.drums !== false && bar >= INTRO_BARS && bar < track.barCount - OUTRO_BARS;
 
-    if (positionInBar === 0) {
+    if (positionInBar === 0 && bar % chordBars === 0) {
       const chordNotes = CHORD_INTERVALS[chordQuality].map(interval => root + interval);
-      playChord(time, chordNotes, stepDuration * STEPS_PER_BAR);
+      playChord(time, chordNotes, stepDuration * STEPS_PER_BAR * chordBars, track.padAttack);
     }
     if (track.bassSteps.includes(positionInBar)) {
-      playBassNote(time, root - 12, stepDuration * 3);
+      playBassNote(time, root - 12, stepDuration * (track.bassLengthSteps || 3));
     }
 
     if (drumsActive) {
@@ -589,6 +820,7 @@
 
   const CHIP_SECTION_BARS = 8;       // секция из 8 тактов: 0 — только риф, 1 — риф + арпеджио, 2 — риф + лид, 3 — всё сразу
   const CHIP_MOTIF_STEPS = STEPS_PER_BAR * 2;
+  const CHIP_DEFAULT_BASS_STEPS = [0, 4, 8, 12];
 
   // Планирует один 1/16-шаг SIDE B: пэд, бас, «чугги», арпеджио, лид и ударные.
   function scheduleChipStep(track, stepIndex, time, stepDuration) {
@@ -603,37 +835,285 @@
     const barDuration = stepDuration * STEPS_PER_BAR;
 
     if (positionInBar === 0 && bar % 2 === 0) {
-      playChipPad(time, [barRoot + 12, barRoot + 19, barRoot + 24], barDuration * 2);
+      const padIntervals = track.padIntervals || [12, 19, 24];
+      playChipPad(time, padIntervals.map(interval => barRoot + interval), barDuration * 2);
     }
 
     if (drumsActive) {
-      if (positionInBar % 4 === 0) playTriangleBass(time, barRoot, stepDuration * 3.4);
+      if ((track.bassSteps || CHIP_DEFAULT_BASS_STEPS).includes(positionInBar)) playTriangleBass(time, barRoot, stepDuration * (track.bassLength || 3.4));
 
       const riffOffset = track.riff[positionInBar];
-      if (riffOffset !== null) playPulse(time, barRoot + 12 + riffOffset, stepDuration * 1.7, .25, .085);
+      if (riffOffset !== null) playPulse(time, barRoot + 12 + riffOffset, stepDuration * 1.7, track.riffDuty || .25, track.riffLevel || .085);
     }
 
     if (isIntro || section === 1 || section === 3) {
       const arpOffset = track.arp[positionInBar % track.arp.length];
-      playPulse(time, barRoot + 24 + arpOffset, stepDuration * 1.4, .125, .02);
+      playPulse(time, barRoot + 24 + arpOffset, stepDuration * 1.4, track.arpDuty || .125, track.arpLevel || .02);
     }
 
     if (bar >= MELODY_START_BAR && (section === 2 || section === 3)) {
       const leadOffset = track.lead[(bar % 2) * STEPS_PER_BAR + positionInBar];
-      if (leadOffset !== null) playPulse(time, barRoot + 24 + leadOffset, stepDuration * 2.2, .25, .05, true);
+      if (leadOffset !== null) playPulse(time, barRoot + 24 + leadOffset, stepDuration * 2.2, track.leadDuty || .25, .05, true);
     }
 
     if (drumsActive) {
       if (track.kickSteps.includes(positionInBar)) playChipKick(time);
       if (positionInBar === 4 || positionInBar === 12) playNoiseHit(time, 'bandpass', 2600, .2, .13, .6);
-      if (positionInBar === 14 && bar % 4 === 3) playNoiseHit(time, 'bandpass', 4200, .08, .4, 10); // «железный» удар
+      if (track.metal !== false && positionInBar === 14 && bar % 4 === 3) playNoiseHit(time, 'bandpass', 4200, .08, .4, 10); // «железный» удар
       if (bar % 4 === 3 && positionInBar >= 12) playNoiseHit(time, 'bandpass', 2600, .1, .08, .6);    // малый барабан-филл
       if (positionInBar % 2 === 0) playNoiseHit(time, 'highpass', 9500, positionInBar % 4 ? .02 : .032, .03);
     }
   }
 
+  /* ================= Движок SIDE C–G: дождь, синтвейв, дабтехно ================= */
+
+  // Нота пианино: треугольник + два тихих обертона, быстрая атака и долгое затухание. Идёт и в эхо.
+  function playPianoNote(startTime, midiNote, peakLevel = .07) {
+    const toneFilter = audioCtx.createBiquadFilter();
+    toneFilter.type = 'lowpass';
+    toneFilter.frequency.value = 2600;
+    toneFilter.connect(musicBus);
+    toneFilter.connect(echoDelay);
+
+    [['triangle', 1, 1], ['sine', 2, .22], ['sine', 3, .07]].forEach(([waveType, multiplier, mix]) => {
+      const oscillator = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      oscillator.type = waveType;
+      oscillator.frequency.value = midiToFrequency(midiNote) * multiplier;
+      bendPitch(oscillator);
+      rampEnvelope(gain, startTime, peakLevel * mix, .006, 2.2);
+      oscillator.connect(gain).connect(toneFilter);
+      oscillator.start(startTime);
+      oscillator.stop(startTime + 2.4);
+    });
+  }
+
+  // Трек задаёт громкость слоёв дождя, гула и капель; плавный переход, чтобы не щёлкало на смене трека.
+  function applyRainTrack(track, time) {
+    if (!rainLayer) return;
+    rainLayer.appliedTrack = track.name;
+    rainLayer.rainGain.gain.setTargetAtTime(track.rainLevel, time, 1.5);
+    rainLayer.patterGain.gain.setTargetAtTime(track.patterLevel, time, 1.5);
+    rainLayer.murmurGain.gain.setTargetAtTime(track.murmurLevel, time, 1.5);
+  }
+
+  const RAIN_PIANO_START_BAR = 2;
+  const RAIN_LOW_NOTE_CHANCE = .3;
+  let rainPianoCursor = 0;
+
+  // Один 1/16-шаг RAIN ROOM: капли по стеклу и редкие ноты пианино по мотиву трека.
+  function scheduleNoiseStep(track, stepIndex, time, stepDuration) {
+    const bar = Math.floor(stepIndex / STEPS_PER_BAR);
+    const positionInBar = stepIndex % STEPS_PER_BAR;
+
+    if (!rainLayer || rainLayer.appliedTrack !== track.name) applyRainTrack(track, time);
+    if (stepIndex === 0) rainPianoCursor = 0;
+
+    if (Math.random() < track.dropChance) {
+      playNoiseHit(time + Math.random() * stepDuration, 'bandpass', 2500 + Math.random() * 4000, .015 + Math.random() * .03, .025, 5);
+    }
+
+    if (bar >= RAIN_PIANO_START_BAR && positionInBar % 4 === 0 && Math.random() < track.pianoDensity) {
+      const note = track.rootNote + 12 + track.motif[rainPianoCursor++ % track.motif.length];
+      playPianoNote(time, note);
+      if (Math.random() < RAIN_LOW_NOTE_CHANCE) playPianoNote(time + stepDuration * 2, note - 12, .05);
+    }
+  }
+
+  // Пилообразный голос с фильтром. sends: эхо и/или реверб.
+  function playSaw(startTime, midiNote, duration, peakLevel, cutoffHz, { echo = false, reverb = false, detuneCents = 0, attack = .008 } = {}) {
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoffHz;
+    filter.Q.value = 2;
+    const gain = audioCtx.createGain();
+    rampEnvelope(gain, startTime, peakLevel, attack, duration);
+    filter.connect(gain);
+    gain.connect(musicBus);
+    if (echo) gain.connect(echoDelay);
+    if (reverb && reverbSend) gain.connect(reverbSend);
+
+    const voiceDetunes = detuneCents ? [-detuneCents, detuneCents] : [0];
+    voiceDetunes.forEach(cents => {
+      const oscillator = audioCtx.createOscillator();
+      oscillator.type = 'sawtooth';
+      oscillator.frequency.value = midiToFrequency(midiNote);
+      oscillator.detune.value = cents;
+      bendPitch(oscillator);
+      oscillator.connect(filter);
+      oscillator.start(startTime);
+      oscillator.stop(startTime + duration + .1);
+    });
+  }
+
+  // Широкий пэд из двух расстроенных пил на каждую ноту; медленная атака, тёмный фильтр, реверб.
+  function playSynthPad(startTime, midiNotes, duration) {
+    const padFilter = audioCtx.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.value = 1300;
+    padFilter.connect(musicBus);
+    if (reverbSend) padFilter.connect(reverbSend);
+
+    midiNotes.forEach(note => {
+      [-9, 9].forEach(cents => {
+        const oscillator = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        oscillator.type = 'sawtooth';
+        oscillator.frequency.value = midiToFrequency(note);
+        oscillator.detune.value = cents;
+        bendPitch(oscillator);
+        gain.gain.setValueAtTime(0.0001, startTime);
+        gain.gain.exponentialRampToValueAtTime(.011, startTime + .5);
+        gain.gain.exponentialRampToValueAtTime(.007, startTime + duration * .8);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .3);
+        oscillator.connect(gain).connect(padFilter);
+        oscillator.start(startTime);
+        oscillator.stop(startTime + duration + .4);
+      });
+    });
+  }
+
+  // «Гейтед» малый: шум держится на уровне и обрывается резко, как у реверба с гейтом 80-х.
+  function playGatedSnare(startTime) {
+    const source = audioCtx.createBufferSource();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    source.buffer = noiseBuffer;
+    filter.type = 'bandpass';
+    filter.frequency.value = 1900;
+    filter.Q.value = .7;
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(.2, startTime + .004);
+    gain.gain.setValueAtTime(.16, startTime + .19);
+    gain.gain.linearRampToValueAtTime(0, startTime + .22);
+    source.connect(filter).connect(gain).connect(musicBus);
+    if (reverbSend) gain.connect(reverbSend);
+    source.start(startTime, Math.random() * 1.5);
+    source.stop(startTime + .26);
+
+    const body = audioCtx.createOscillator();
+    const bodyGain = audioCtx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(220, startTime);
+    body.frequency.exponentialRampToValueAtTime(150, startTime + .08);
+    rampEnvelope(bodyGain, startTime, .15, .002, .09);
+    body.connect(bodyGain).connect(musicBus);
+    body.start(startTime);
+    body.stop(startTime + .15);
+  }
+
+  // Один 1/16-шаг SIDE E: пэд, пильчатый бас, арпеджио, лид и ударные. Секции — как у chip (по 8 тактов).
+  function scheduleSynthStep(track, stepIndex, time, stepDuration) {
+    const bar = Math.floor(stepIndex / STEPS_PER_BAR);
+    const positionInBar = stepIndex % STEPS_PER_BAR;
+    const section = Math.floor(bar / CHIP_SECTION_BARS) % 4;
+    const [chordOffset, chordQuality] = track.chords[Math.floor(bar / 2) % track.chords.length];
+    const chordRoot = track.rootNote + chordOffset;
+    const third = chordQuality === 'min' ? 3 : 4;
+
+    const isIntro = bar < INTRO_BARS;
+    const isOutro = bar >= track.barCount - OUTRO_BARS;
+    const drumsActive = !isIntro && !isOutro;
+
+    if (positionInBar === 0) {
+      echoDelay.delayTime.setValueAtTime(stepDuration * 3, time);   // эхо «с точкой» (3/16)
+      if (bar % 2 === 0) playSynthPad(time, [chordRoot + 12, chordRoot + 12 + third, chordRoot + 19, chordRoot + 24], stepDuration * STEPS_PER_BAR * 2);
+    }
+
+    if (drumsActive && positionInBar % 2 === 0) {
+      playSaw(time, chordRoot + (positionInBar % 8 === 6 ? 12 : 0), stepDuration * 1.6, .13, 520);
+    }
+
+    if (isIntro || section === 1 || section === 3) {
+      const arpInterval = [0, third, 7, 12][track.arp[positionInBar]];
+      playSaw(time, chordRoot + 24 + arpInterval, stepDuration * 1.3, .026, 3200, { echo: true });
+    }
+
+    if (bar >= MELODY_START_BAR && (section === 2 || section === 3)) {
+      const leadOffset = track.lead[(bar % 2) * STEPS_PER_BAR + positionInBar];
+      if (leadOffset !== null) playSaw(time, track.rootNote + 36 + leadOffset, stepDuration * 2.6, .03, 2600, { echo: true, reverb: true, detuneCents: 7, attack: .02 });
+    }
+
+    if (drumsActive) {
+      if (track.kickSteps.includes(positionInBar)) playKick(time);
+      if (positionInBar === 4 || positionInBar === 12) playGatedSnare(time);
+      if (positionInBar % 2 === 0) playNoiseHit(time, 'highpass', 9000, positionInBar % 4 ? .034 : .02, positionInBar % 4 ? .07 : .03);
+    }
+  }
+
+  // Глубокий кик: синус с коротким падением высоты и длинным хвостом.
+  function playDeepKick(startTime) {
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    oscillator.frequency.setValueAtTime(96, startTime);
+    oscillator.frequency.exponentialRampToValueAtTime(36, startTime + .16);
+    bendPitch(oscillator);
+    rampEnvelope(gain, startTime, .46, .004, .5);
+    oscillator.connect(gain).connect(musicBus);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + .6);
+  }
+
+  // Стаб аккорда: короткие пилы через резонансный фильтр, звучат и сухими, и в эхо с обратной связью.
+  function playDubStab(startTime, midiNotes, duration, cutoffHz) {
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoffHz;
+    filter.Q.value = 4;
+    const gain = audioCtx.createGain();
+    rampEnvelope(gain, startTime, .028, .004, duration);
+    filter.connect(gain);
+    gain.connect(musicBus);
+    gain.connect(echoDelay);
+
+    midiNotes.forEach(note => {
+      const oscillator = audioCtx.createOscillator();
+      oscillator.type = 'sawtooth';
+      oscillator.frequency.value = midiToFrequency(note);
+      bendPitch(oscillator);
+      oscillator.connect(filter);
+      oscillator.start(startTime);
+      oscillator.stop(startTime + duration + .1);
+    });
+  }
+
+  function playSubBass(startTime, midiNote, duration) {
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    oscillator.frequency.value = midiToFrequency(midiNote);
+    bendPitch(oscillator);
+    rampEnvelope(gain, startTime, .14, .03, duration);
+    oscillator.connect(gain).connect(musicBus);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + duration + .1);
+  }
+
+  const DUB_STAB_START_BAR = 2;
+
+  // Один 1/16-шаг SIDE F: кик, шейкер, эхо-рим и аккордовые стабы. Мелодии нет.
+  function scheduleDubStep(track, stepIndex, time, stepDuration) {
+    const bar = Math.floor(stepIndex / STEPS_PER_BAR);
+    const positionInBar = stepIndex % STEPS_PER_BAR;
+    const barRoot = track.rootNote + track.bars[bar % track.bars.length];
+    const isOutro = bar >= track.barCount - OUTRO_BARS;
+
+    if (positionInBar === 0) echoDelay.delayTime.setValueAtTime(stepDuration * 3, time);   // эхо «с точкой» (3/16)
+    if (positionInBar === 2 && !isOutro) playSubBass(time, barRoot - 12, stepDuration * 6);
+
+    if (track.kickSteps.includes(positionInBar) && !(isOutro && bar % 2)) playDeepKick(time);
+    if (positionInBar % 4 === 2) playNoiseHit(time, 'highpass', 9000, .028, .08);
+    else if (positionInBar % 2 === 1) playNoiseHit(time, 'highpass', 10000, .008, .02);
+    if (positionInBar === 12 && bar % 2 === 1 && !isOutro) playNoiseHit(time, 'bandpass', 1500, .12, .05, 4, echoDelay);   // рим только в эхо
+
+    if (bar >= DUB_STAB_START_BAR && !isOutro && track.stabSteps.includes(positionInBar)) {
+      const breath = .5 + .5 * Math.sin((stepIndex / (STEPS_PER_BAR * 8)) * Math.PI * 2);   // фильтр медленно открывается и закрывается
+      const cutoff = track.cutoffBase + track.cutoffDepth * breath;
+      playDubStab(time, track.stab.map(interval => barRoot + 12 + interval), stepDuration * 1.4, cutoff);
+    }
+  }
+
   // Какой планировщик звучит на кассете (cassette.engine).
-  const ENGINES = { lofi: scheduleLofiStep, chip: scheduleChipStep };
+  const ENGINES = { lofi: scheduleLofiStep, chip: scheduleChipStep, noise: scheduleNoiseStep, synth: scheduleSynthStep, dub: scheduleDubStep };
 
   const SCHEDULE_INTERVAL_MS = 25;
   const SCHEDULE_AHEAD_FOREGROUND_S = .2;
@@ -641,7 +1121,7 @@
   const TRACK_GAP_S = 1.4;
 
   function runScheduler() {
-    if (playbackMode !== 'playing' || !audioCtx || isSwapping) return;
+    if (playbackMode !== 'playing' || !audioCtx || isMusicHeld()) return;
 
     const scheduleAhead = document.hidden ? SCHEDULE_AHEAD_BACKGROUND_S : SCHEDULE_AHEAD_FOREGROUND_S;
 
@@ -706,7 +1186,7 @@
 
     playbackMode = 'playing';
     nextStepTime = audioCtx.currentTime + .1;
-    if (!isSwapping) fadeMusicBus(true);  // при смене кассеты музыку включит resumeAfterSwap()
+    if (!isMusicHeld()) fadeMusicBus(true);  // при смене кассеты музыку включит resumeAfterSwap(), при созвоне — выход из созвона
     requestWakeLock();
     renderStatus();
   }
@@ -723,7 +1203,9 @@
 
   function registerBreakTaken() {
     hideAlert();
+    recordBlockInHistory();
     state.breakCount++;
+    state.snoozeCount = 0;
     state.focusStreakMs = 0;
     state.shortPauseStreak = 0;
     state.snoozeUntil = 0;
@@ -732,9 +1214,10 @@
   function startBreak() {
     initAudioEngine();
     if (playbackMode === 'playing') fadeMusicBus(false);
+    isOnCall = false;                      // перерыв снимает «созвон»: после него музыка включится как обычно
     if (playbackMode === 'paused') state.pauseMs += Date.now() - pauseStartedAt;
 
-    const breakDurationMs = (state.breakCount + 1) % LONG_BREAK_EVERY === 0 ? LONG_BREAK_MS : SHORT_BREAK_MS;
+    const breakDurationMs = getNextBreakMs();
     playbackMode = 'break';
     breakStartedAt = Date.now();
     breakEndsAt = breakStartedAt + breakDurationMs;
@@ -759,9 +1242,31 @@
     saveState();
   }
 
+  // «Созвон»: музыка молчит, таймер смены и фокус-блок идут, пауза не засчитывается.
+  // Флаг не сохраняется: после перезагрузки созвон всегда выключен. Глушит ту же шину, что и смена кассеты.
+  let isOnCall = false;
+
+  // Музыка не должна звучать, пока кассета вынута или идёт созвон.
+  const isMusicHeld = () => isSwapping || isOnCall;
+
+  function toggleCall() {
+    if (playbackMode === 'done') return;
+    isOnCall = !isOnCall;
+    if (audioCtx && playbackMode === 'playing' && !isSwapping) {
+      if (isOnCall) {
+        fadeMusicBus(false);
+      } else {
+        nextStepTime = audioCtx.currentTime + .1;
+        fadeMusicBus(true);
+      }
+    }
+    renderStatus();
+  }
+
   byId('play').onclick = () => (playbackMode === 'playing' ? pausePlayback() : startPlayback());
   byId('prev').onclick = () => skipTrack(-1);
   byId('next').onclick = () => skipTrack(1);
+  byId('call').onclick = toggleCall;
   byId('brk').onclick = () => (playbackMode === 'break' ? startPlayback() : startBreak());
   byId('vol').oninput = () => {
     if (masterGain) masterGain.gain.setTargetAtTime(getVolumeLevel(), audioCtx.currentTime, .05);
@@ -782,6 +1287,7 @@
 
     if (audioCtx && playbackMode === 'playing') fadeMusicBus(false);
     state = createFreshState();
+    isOnCall = false;
     playbackMode = 'stopped';
     hideAlert();
     saveState();
@@ -851,6 +1357,115 @@
     byId('alert').hidden = true;
   }
 
+  /* ================= Ритм фокуса ================= */
+
+  const canPostponeFlow = () => state.focusStreakMs < FLOW_CEILING_MS;
+  let breakDueHasFlowButton = false;
+
+  function postponeBreakReminder(delayMs) {
+    state.snoozeUntil = Date.now() + delayMs;
+    state.snoozeCount++;
+    hideAlert();
+    saveState();
+  }
+
+  // Напоминание о перерыве. «В потоке» откладывает на 25 минут, но не дальше потолка 2 часов без перерыва.
+  function showBreakDueAlert() {
+    const breakMinutes = Math.round(getNextBreakMs() / MINUTE_MS);
+    breakDueHasFlowButton = canPostponeFlow();
+    const buttons = [
+      ['Начать перерыв', startBreak, true],
+      ['Ещё 10 минут', () => postponeBreakReminder(SNOOZE_MS)],
+    ];
+    if (breakDueHasFlowButton) {
+      buttons.splice(1, 0, ['В потоке', () => postponeBreakReminder(Math.min(FLOW_SNOOZE_MS, FLOW_CEILING_MS - state.focusStreakMs))]);
+    }
+    showAlert(
+      'breakDue',
+      `Ты в фокусе ${formatMinutes(state.focusStreakMs)}. Время на перерыв ${breakMinutes} минут: встань, разомнись, посмотри в окно.`
+        + (breakDueHasFlowButton ? '' : ' Больше двух часов без перерыва: отложить можно только на 10 минут.'),
+      buttons,
+    );
+  }
+
+  // История блоков по дням: сколько блоков, на сколько растянулись сверх ритма, сколько раз откладывали,
+  // сколько перерывов взято заметно раньше напоминания. Живёт в prefs и переживает смену дня.
+  function recordBlockInHistory() {
+    if (state.focusStreakMs < RHYTHM_MIN_BLOCK_MS) return;
+    const rhythm = getRhythm();
+    const blockMs = getFocusBlockMs();
+    const history = Array.isArray(prefs.rhythmHistory) ? prefs.rhythmHistory : [];
+    const today = getTodayDateString();
+    let entry = history.find(item => item.day === today && item.rhythmId === rhythm.id);
+    if (!entry) {
+      entry = { day: today, rhythmId: rhythm.id, blocks: 0, overrunMs: 0, snoozes: 0, earlyBlocks: 0 };
+      history.push(entry);
+    }
+    entry.blocks++;
+    entry.overrunMs += Math.max(0, state.focusStreakMs - blockMs);
+    entry.snoozes += state.snoozeCount;
+    if (state.focusStreakMs < blockMs - RHYTHM_EARLY_MARGIN_MS) entry.earlyBlocks++;
+    prefs.rhythmHistory = history.slice(-RHYTHM_HISTORY_DAYS * RHYTHMS.length);
+    savePrefs();
+  }
+
+  // Правило 8.3: смотрим последние дни (кроме сегодняшнего) при текущем ритме. Возвращает id ритма или null.
+  function pickSuggestedRhythmId() {
+    const history = Array.isArray(prefs.rhythmHistory) ? prefs.rhythmHistory : [];
+    const today = getTodayDateString();
+    const current = getRhythm();
+    const days = history
+      .filter(item => item && item.rhythmId === current.id && item.day !== today && item.blocks > 0)
+      .sort((a, b) => (a.day < b.day ? -1 : 1))
+      .slice(-RHYTHM_SUGGEST_MIN_DAYS);
+    if (days.length < RHYTHM_SUGGEST_MIN_DAYS) return null;
+
+    const index = RHYTHMS.indexOf(current);
+    const everyDayStretched = days.every(item => item.overrunMs / item.blocks >= RHYTHM_STRETCH_THRESHOLD_MS);
+    if (everyDayStretched && index < RHYTHMS.length - 1) return RHYTHMS[index + 1].id;
+
+    const totalBlocks = days.reduce((sum, item) => sum + item.blocks, 0);
+    const earlyBlocks = days.reduce((sum, item) => sum + item.earlyBlocks, 0);
+    if (totalBlocks >= RHYTHM_MIN_EARLY_BLOCKS && earlyBlocks / totalBlocks >= RHYTHM_EARLY_SHARE && index > 0) return RHYTHMS[index - 1].id;
+    return null;
+  }
+
+  function setRhythm(id) {
+    if (!RHYTHMS.some(item => item.id === id)) return;
+    prefs.rhythmId = id;
+    savePrefs();
+    renderRhythm();
+    renderStatus();
+  }
+
+  // В начале смены (плеер ещё не запускали) предлагаем ритм; не чаще раза в неделю, решает человек.
+  function maybeSuggestRhythm() {
+    if (playbackMode !== 'stopped' || state.playedMs > 0 || activeAlertKind) return;
+    const now = Date.now();
+    if (now - (prefs.rhythmSuggestedAt || 0) < RHYTHM_SUGGEST_COOLDOWN_MS) return;
+    const targetId = pickSuggestedRhythmId();
+    if (!targetId) return;
+    const declined = prefs.rhythmDeclined;
+    if (declined && declined.id === targetId && now - declined.at < RHYTHM_DECLINE_MEMORY_MS) return;
+
+    const current = getRhythm();
+    const target = RHYTHMS.find(item => item.id === targetId);
+    const label = item => `${item.focusMin}/${item.shortBreakMin}`;
+    const reason = target.focusMin > current.focusMin
+      ? 'Блоки у тебя часто растягиваются'
+      : 'Перерывы ты берёшь раньше напоминания';
+    prefs.rhythmSuggestedAt = now;
+    savePrefs();
+    showAlert('rhythmSuggest', `${reason}. Похоже, тебе подходит ${label(target)}. Переключить?`, [
+      [`Да, ${label(target)}`, () => { setRhythm(target.id); hideAlert(); }, true],
+      [`Оставить ${label(current)}`, () => {
+        prefs.rhythmDeclined = { id: target.id, at: Date.now() };
+        savePrefs();
+        hideAlert();
+      }],
+    ]);
+  }
+
   /* ================= Тик таймера ================= */
 
   const TICK_INTERVAL_MS = 250;
@@ -872,23 +1487,18 @@
       if (state.playedMs >= SHIFT_DURATION_MS) {
         playbackMode = 'done';
         fadeMusicBus(false);
-        playChime();
+        if (!isOnCall) playChime();
         hideAlert();
         showAlert('shiftDone', 'Восемь часов отработано. Смена закрыта, выключай кассету.', [
           ['Новая смена', () => byId('reset').click()],
         ]);
-      } else if (state.focusStreakMs >= FOCUS_BLOCK_MS && now >= state.snoozeUntil && activeAlertKind !== 'breakDue') {
-        const breakMinutes = (state.breakCount + 1) % LONG_BREAK_EVERY === 0 ? 20 : 10;
-        playChime();
+      } else if (state.focusStreakMs >= getFocusBlockMs() && now >= state.snoozeUntil && activeAlertKind !== 'breakDue') {
+        const breakMinutes = Math.round(getNextBreakMs() / MINUTE_MS);
+        if (!isOnCall) playChime();             // во время созвона — без звука, чтобы не звенело в микрофон
         notifyUser('Пора сделать перерыв', `${breakMinutes} минут: встань, пройдись, посмотри вдаль.`);
-        showAlert(
-          'breakDue',
-          `Ты в фокусе ${formatMinutes(state.focusStreakMs)}. Время на перерыв ${breakMinutes} минут: встань, разомнись, посмотри в окно.`,
-          [
-            ['Начать перерыв', startBreak, true],
-            ['Ещё 10 минут', () => { state.snoozeUntil = Date.now() + SNOOZE_MS; hideAlert(); }],
-          ],
-        );
+        showBreakDueAlert();
+      } else if (activeAlertKind === 'breakDue' && breakDueHasFlowButton && !canPostponeFlow()) {
+        showBreakDueAlert();                    // потолок 2 часов достигнут, пока алерт висит: убираем «В потоке»
       }
     }
 
@@ -897,7 +1507,7 @@
       playbackMode = 'ready'; // перерыв засчитан, ждём возвращения
       playChime();
       notifyUser('Перерыв окончен', 'Возвращайся к работе.');
-      showAlert('breakEnded', 'Перерыв окончен. Новый блок фокуса — 50 минут.', [
+      showAlert('breakEnded', `Перерыв окончен. Новый блок фокуса — ${getRhythm().focusMin} минут.`, [
         ['▶ Продолжить', startPlayback, true],
       ]);
     }
@@ -915,7 +1525,7 @@
     setTimeout(() => { document.title = APP_TITLE; }, TITLE_RESET_DELAY_MS);
     try {
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        new Notification(title, { body });
+        new Notification(title, { body, silent: isOnCall });
       }
     } catch {}
   }
@@ -1025,11 +1635,27 @@
         : `Пауза ${formatMinSec(pausedFor)}. После 5 минут она засчитается как перерыв.`;
     }
 
-    const timeLeftInBlock = FOCUS_BLOCK_MS - state.focusStreakMs;
+    const timeLeftInBlock = getFocusBlockMs() - state.focusStreakMs;
+    if (isOnCall) {
+      return `<b>Созвон:</b> музыка на паузе, смена идёт. Выключить — <b>M</b> или ☎. ${timeLeftInBlock > 0 ? `До перерыва ${formatMinutes(timeLeftInBlock)}.` : 'Перерыв просрочен.'}`;
+    }
     return timeLeftInBlock > 0
       ? `До перерыва <b>${formatMinutes(timeLeftInBlock)}</b>. До конца смены ${formatMinutes(SHIFT_DURATION_MS - state.playedMs)}.`
       : 'Перерыв просрочен. Глазам и спине он нужнее, чем кажется.';
   }
+
+  function renderRhythm() {
+    const current = getRhythm();
+    byId('rhythm').innerHTML = RHYTHMS.map(item => (
+      `<button type="button" class="ghost${item.id === current.id ? ' hot' : ''}" role="radio" aria-checked="${item.id === current.id}" data-id="${item.id}">${item.focusMin}/${item.shortBreakMin}</button>`
+    )).join('');
+    byId('rhythmInfo').textContent = `Блок ${current.focusMin} мин · перерыв ${current.shortBreakMin} мин · каждый ${LONG_BREAK_EVERY}-й ${current.longBreakMin} мин`;
+  }
+
+  byId('rhythm').onclick = event => {
+    const button = event.target.closest('button[data-id]');
+    if (button) setRhythm(button.dataset.id);
+  };
 
   function renderStatus() {
     const now = Date.now();
@@ -1045,12 +1671,15 @@
     byId('pauses').textContent = `${state.pauseCount} · ${Math.round(totalPauseMs / MINUTE_MS)}м`;
     byId('breaks').textContent = state.breakCount;
     byId('tTime').textContent = `${formatTrackTime((state.step / track.stepCount) * track.lengthSeconds)} / ${formatTrackTime(track.lengthSeconds)}`;
-    byId('state').textContent = swapPhase || STATUS_LABELS[playbackMode];
+    byId('state').textContent = swapPhase || (isOnCall && playbackMode === 'playing' ? '☎ CALL' : STATUS_LABELS[playbackMode]);
 
     const playButton = byId('play');
     playButton.classList.toggle('on', playbackMode === 'playing');
     playButton.textContent = playbackMode === 'playing' ? '❚❚ PAUSE' : '▶ PLAY';
     playButton.setAttribute('aria-label', playbackMode === 'playing' ? 'Пауза' : 'Играть');
+    const callButton = byId('call');
+    callButton.classList.toggle('on', isOnCall);
+    callButton.setAttribute('aria-pressed', String(isOnCall));
     byId('brk').textContent = playbackMode === 'break' ? 'ЗАКОНЧИТЬ' : 'ПЕРЕРЫВ';
 
     byId('hint').innerHTML = buildHintMessage(now, breakRemainingMs);
@@ -1359,7 +1988,7 @@
   // Если до смены играло — музыка возобновляется сама (с «разгоном» ленты); на паузе и перерыве остаётся тишина.
   function resumeAfterSwap() {
     if (!audioCtx) return;
-    if (playbackMode === 'playing') {
+    if (playbackMode === 'playing' && !isOnCall) {
       nextStepTime = audioCtx.currentTime + .15;
       tapeStartSound();
       fadeMusicBus(true);
@@ -1374,6 +2003,11 @@
   document.addEventListener('keydown', event => {
     if (event.target.tagName === 'INPUT' || event.ctrlKey || event.metaKey || event.altKey) return;
 
+    if (event.code === 'KeyM') {
+      event.preventDefault();
+      toggleCall();
+      return;
+    }
     if (event.code === 'KeyE') {
       event.preventDefault();
       if (!isSwapping) swapCassette();
@@ -1402,7 +2036,9 @@
   renderPlaylist();
   renderCassette();
   renderTrackInfo();
+  renderRhythm();
   renderStatus();
+  maybeSuggestRhythm();
 
   // Service worker регистрируется только в собранной версии (где есть manifest).
   if (document.querySelector('link[rel="manifest"]') && 'serviceWorker' in navigator) {

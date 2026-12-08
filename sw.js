@@ -1,6 +1,6 @@
 // Service worker: кэширует оболочку приложения, чтобы плеер работал офлайн.
 // Меняй VERSION при каждом деплое — так старый кэш удалится.
-const VERSION = 'neon-tape-v4';
+const VERSION = 'neon-tape-v5';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

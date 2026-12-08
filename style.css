@@ -136,6 +136,9 @@ body {
   --font-label: "Caveat", "Chakra Petch", cursive;
   --fs-name: 22px;
   --ls-name: .5px;
+  --fs-badge: 18px;
+  --fw-name: 700;
+  --fst-name: normal;
 
   width: 100%;
   max-width: 340px;
@@ -159,6 +162,78 @@ body {
   --font-label: "Big Shoulders Stencil", "Chakra Petch", sans-serif;
   --fs-name: 19px;
   --ls-name: 1.5px;
+}
+.cassette[data-cassette="ambient"] {
+  --c-shell-1: #4d7f8c;
+  --c-shell-2: #1b3a44;
+  --c-shell-edge: #7fb4bf;
+  --c-label: #e3ede2;
+  --c-ink: #12303a;
+  --c-stripe: #6fe0c8;
+  --c-stripe-2: #3a8fb7;
+  --c-bottom: #12282f;
+  --c-tape-1: #3a2c24;
+  --c-tape-2: #55423a;
+  --font-label: "Cormorant Garamond", "Chakra Petch", serif;
+  --fs-name: 25px;
+  --ls-name: .3px;
+  --fst-name: italic;
+}
+.cassette[data-cassette="arcade"] {
+  --c-shell-1: #f0553c;
+  --c-shell-2: #8c1f2a;
+  --c-shell-edge: #ff9a7a;
+  --c-label: #fff3c9;
+  --c-ink: #1d1033;
+  --c-stripe: #26c6f2;
+  --c-stripe-2: #ffd23f;
+  --c-bottom: #2b0f1e;
+  --font-label: "Press Start 2P", "Chakra Petch", monospace;
+  --fs-name: 11px;
+  --ls-name: 0;
+  --fs-badge: 14px;
+  --fw-name: 400;
+}
+.cassette[data-cassette="synthwave"] {
+  --c-shell-1: #4b2490;
+  --c-shell-2: #160a33;
+  --c-shell-edge: #9a63ff;
+  --c-label: #22103f;
+  --c-ink: #ffd6f3;
+  --c-stripe: #ff3fa4;
+  --c-stripe-2: #22d3ee;
+  --c-bottom: #12081f;
+  --font-label: "Orbitron", "Chakra Petch", sans-serif;
+  --fs-name: 17px;
+  --ls-name: 1px;
+  --fw-name: 800;
+}
+.cassette[data-cassette="dubtechno"] {
+  --c-shell-1: #66756b;
+  --c-shell-2: #242b27;
+  --c-shell-edge: #8fa196;
+  --c-label: #cbd3c6;
+  --c-ink: #0f1512;
+  --c-stripe: #ff6a1a;
+  --c-stripe-2: #0f1512;
+  --c-bottom: #181e1b;
+  --font-label: "Syncopate", "Chakra Petch", sans-serif;
+  --fs-name: 13px;
+  --ls-name: 1px;
+}
+.cassette[data-cassette="rain"] {
+  --c-shell-1: #3a5873;
+  --c-shell-2: #0f1b2a;
+  --c-shell-edge: #6c93b5;
+  --c-label: #d2dce6;
+  --c-ink: #0f1c2b;
+  --c-stripe: #5fb4ff;
+  --c-stripe-2: #e8c27a;
+  --c-bottom: #0e1822;
+  --font-label: "Special Elite", "Chakra Petch", monospace;
+  --fs-name: 18px;
+  --ls-name: .5px;
+  --fw-name: 400;
 }
 .cassette svg {
   display: block;
@@ -251,8 +326,8 @@ body {
 .cassette .c-tape-line { stroke: var(--c-tape-1); stroke-width: 2; }
 .cassette .c-ink { fill: var(--c-ink); }
 .cassette .c-ink-line { stroke: var(--c-ink); }
-.cassette .t-name { font-family: var(--font-label); font-size: var(--fs-name); letter-spacing: var(--ls-name); font-weight: 700; }
-.cassette .t-badge { font-family: var(--font-label); font-size: 18px; font-weight: 800; }
+.cassette .t-name { font-family: var(--font-label); font-size: var(--fs-name); letter-spacing: var(--ls-name); font-weight: var(--fw-name); font-style: var(--fst-name); }
+.cassette .t-badge { font-family: var(--font-label); font-size: var(--fs-badge); font-weight: var(--fw-name); }
 .cassette .t-num { font-family: var(--f-mono); font-size: 12px; }
 .cassette .t-sub { font-family: var(--f-mono); font-size: 8.5px; letter-spacing: .08em; }
 
@@ -383,7 +458,7 @@ body {
 
 .keys {
   display: grid;
-  grid-template-columns: 1fr 1.5fr 1fr 1.3fr;
+  grid-template-columns: 1fr 1.5fr 1fr .8fr 1.3fr;
   gap: 8px;
 }
 
@@ -428,6 +503,11 @@ button.ghost {
   padding: 8px 12px;
   font-size: .8rem;
 }
+button.on:not(.main) {
+  color: var(--bg);
+  background: linear-gradient(180deg, var(--amber), color-mix(in srgb, var(--amber) 65%, #000));
+  border-color: color-mix(in srgb, var(--amber) 55%, #000);
+}
 button.hot {
   background: var(--pink);
   color: var(--bg);
@@ -470,6 +550,28 @@ button.hot {
   font-family: var(--f-mono);
   font-size: .72rem;
   color: var(--dim);
+}
+
+.foot #rhythmInfo {
+  order: 3;
+  flex-basis: 100%;
+}
+.rhythm {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rhythm button {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-family: var(--f-mono);
+  font-size: .74rem;
+  letter-spacing: .02em;
+}
+.foot .ghost#reset {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: .74rem;
 }
 
 .playlist {
