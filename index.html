@@ -114,7 +114,10 @@
       <button id="call" aria-label="Созвон: заглушить музыку (M)" aria-pressed="false" title="Созвон: музыка молчит, смена идёт (M)">☎</button>
       <button id="brk">ПЕРЕРЫВ</button>
     </div>
-    <label class="vol" for="vol">VOL <input id="vol" type="range" min="0" max="100" value="70"></label>
+    <div class="volrow">
+      <label class="vol" for="vol">VOL <input id="vol" type="range" min="0" max="100" value="70"></label>
+      <button class="gear" id="soundBtn" aria-label="Настройки звука" aria-expanded="false" aria-controls="soundPanel" title="Настройки звука">⚙</button>
+    </div>
   </section>
 
   <p class="hint" id="hint">Нажми <b>PLAY</b>, чтобы начать смену. Музыка генерируется прямо в браузере, без интернета.</p>
@@ -127,6 +130,62 @@
     <button class="ghost" id="reset">Новая смена</button>
   </div>
 </main>
+
+<div class="sound-backdrop" id="soundBackdrop" hidden></div>
+<section class="sound-panel" id="soundPanel" role="dialog" aria-labelledby="soundTitle" hidden>
+  <header class="sound-head">
+    <h2 id="soundTitle">Звук</h2>
+    <button class="ghost" id="soundClose" aria-label="Закрыть настройки звука">✕</button>
+  </header>
+
+  <div class="sound-group">
+    <label class="sound-row" for="sndDensity">
+      <span>Плотность</span><output id="sndDensityOut"></output>
+      <input id="sndDensity" type="range" min="0" max="1.5" step=".05" value="1">
+    </label>
+    <label class="sound-row" for="sndEnergy">
+      <span>Энергия</span><output id="sndEnergyOut"></output>
+      <input id="sndEnergy" type="range" min="-10" max="10" step="1" value="0">
+    </label>
+    <div class="sound-row sound-toggle">
+      <span>Ударные</span>
+      <button class="ghost" id="sndDrums" aria-pressed="true">ВКЛ</button>
+    </div>
+  </div>
+
+  <div class="sound-group">
+    <h3>Эквалайзер</h3>
+    <label class="sound-row" for="sndEqLow">
+      <span>Низ · 120 Гц</span><output id="sndEqLowOut"></output>
+      <input id="sndEqLow" type="range" min="-9" max="9" step=".5" value="0">
+    </label>
+    <label class="sound-row" for="sndEqMid">
+      <span>Середина · 1 кГц</span><output id="sndEqMidOut"></output>
+      <input id="sndEqMid" type="range" min="-9" max="9" step=".5" value="0">
+    </label>
+    <label class="sound-row" for="sndEqHigh">
+      <span>Верх · 5 кГц</span><output id="sndEqHighOut"></output>
+      <input id="sndEqHigh" type="range" min="-9" max="9" step=".5" value="0">
+    </label>
+    <div class="sound-presets">
+      <button class="ghost" id="sndEqWarm">ТЁПЛЫЙ</button>
+      <button class="ghost" id="sndEqClear">ЯСНЫЙ</button>
+      <button class="ghost" id="sndEqFlat">ПЛОСКО</button>
+    </div>
+  </div>
+
+  <div class="sound-group">
+    <label class="sound-row" for="sndOrganic">
+      <span>Органичность</span><output id="sndOrganicOut"></output>
+      <input id="sndOrganic" type="range" min="0" max="100" step="5" value="0">
+    </label>
+    <p class="sound-note">Живее и мягче: небольшие неточности игры, акустические тембры. 0% — звук без изменений.</p>
+  </div>
+
+  <div class="sound-foot">
+    <button class="ghost" id="sndReset">Сбросить</button>
+  </div>
+</section>
 
 <script src="app.js"></script>
 

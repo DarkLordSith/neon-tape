@@ -351,6 +351,55 @@
   }
 
   let prefs = loadPrefs();
+
+  /* ---------- Настройки звука (панель ⚙): хранятся в prefs.sound, всё приводится к допустимому диапазону ---------- */
+
+  const SOUND_DEFAULTS = {
+    density: 1,      // множитель шанса лидов и хай-хэтов (1 = как в треке)
+    energy: 0,       // сдвиг темпа в BPM
+    drums: true,     // ударные вкл/выкл
+    eqLow: 0,        // эквалайзер, дБ: низ (lowshelf 120 Гц)
+    eqMid: 0,        // середина (peaking 1 кГц)
+    eqHigh: 0,       // верх (highshelf 5 кГц)
+    organic: 0,      // «Органичность», %: 0 = звук как до этой настройки
+  };
+  const SOUND_DENSITY_MAX = 1.5;
+  const SOUND_ENERGY_MAX_BPM = 10;
+  const EQ_MAX_DB = 9;
+  const EQ_STEP_DB = .5;
+  const ORGANIC_MAX_PERCENT = 100;
+
+  // Нечисло, строка, NaN и ±Infinity из сохранения (ручная правка, чужая версия) заменяем значением по умолчанию.
+  function clampNumber(value, min, max, fallback) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+    return Math.min(max, Math.max(min, value));
+  }
+
+  const sanitizeEqGain = (value, fallback) => Math.round(clampNumber(value, -EQ_MAX_DB, EQ_MAX_DB, fallback) / EQ_STEP_DB) * EQ_STEP_DB;
+
+  function sanitizeSoundPrefs(raw) {
+    const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    return {
+      density: Math.round(clampNumber(source.density, 0, SOUND_DENSITY_MAX, SOUND_DEFAULTS.density) * 20) / 20,
+      energy: Math.round(clampNumber(source.energy, -SOUND_ENERGY_MAX_BPM, SOUND_ENERGY_MAX_BPM, SOUND_DEFAULTS.energy)),
+      drums: typeof source.drums === 'boolean' ? source.drums : SOUND_DEFAULTS.drums,
+      eqLow: sanitizeEqGain(source.eqLow, SOUND_DEFAULTS.eqLow),
+      eqMid: sanitizeEqGain(source.eqMid, SOUND_DEFAULTS.eqMid),
+      eqHigh: sanitizeEqGain(source.eqHigh, SOUND_DEFAULTS.eqHigh),
+      organic: Math.round(clampNumber(source.organic, 0, ORGANIC_MAX_PERCENT, SOUND_DEFAULTS.organic)),
+    };
+  }
+
+  let sound = sanitizeSoundPrefs(prefs.sound);
+
+  function saveSound() {
+    prefs.sound = { ...sound };
+    savePrefs();
+  }
+
+  // Темп трека с учётом ползунка «Энергия»; длительность трека пересчитывается от него же.
+  const getTrackBpm = track => track.bpm + sound.energy;
+  const getTrackLengthSeconds = track => track.barCount * 240 / getTrackBpm(track);
   // Неизвестный ритм из сохранения (чужая версия, ручная правка) откатываем на 50/10.
   const getRhythm = () => RHYTHMS.find(item => item.id === prefs.rhythmId) || RHYTHMS.find(item => item.id === DEFAULT_RHYTHM_ID);
   const getFocusBlockMs = () => getRhythm().focusMin * MINUTE_MS;
@@ -382,10 +431,114 @@
   const REVERB_SEND_LEVEL = .22;
   const DUB_ECHO_FEEDBACK = .55;   // эхо с обратной связью: не выше .6, иначе уходит в самовозбуждение
 
-  let audioCtx, masterGain, musicBus, tapeToneFilter, levelAnalyser, echoDelay, wowFlutterGain, noiseBuffer, rainBuffer, tapeBend;
+  let audioCtx, masterGain, musicBus, tapeToneFilter, eqLowFilter, eqMidFilter, eqHighFilter, eqTrimGain, levelAnalyser, echoDelay, wowFlutterGain, noiseBuffer, rainBuffer, tapeBend;
   let nextStepTime = 0;
 
   const midiToFrequency = midiNote => 440 * Math.pow(2, (midiNote - 69) / 12);
+
+  /*
+   * «Органичность» (ползунок 0…100 %): три независимые группы приёмов, каждую можно выключить в ORGANIC_GROUPS_ENABLED.
+   *   human    — очеловечивание: тайминг, громкость, высота, разброс ударов;
+   *   soft     — мягкие атаки, «дыхание» фильтра пэдов, шум смычка, pulse-волны с примесью треугольника;
+   *   acoustic — акустические тембры синтезом: щипок (Карплус-Стронг), FM-клавиши, щётки, контрабас.
+   * Силу каждой группы задаёт профиль кассеты (ORGANIC_PROFILES). При 0 % ни одна из этих функций не вызывает
+   * Math.random и не меняет значений, поэтому звук совпадает с версией до этой настройки.
+   */
+  const ORGANIC_GROUPS_ENABLED = { human: true, soft: true, acoustic: true };
+  const ORGANIC_PROFILES = {
+    lofi:       { human: 1,   soft: 1,   acoustic: 1 },
+    ambient:    { human: 1,   soft: 1,   acoustic: 1 },
+    rain:       { human: 1,   soft: 1,   acoustic: 1 },
+    dubtechno:  { human: .5,  soft: .4,  acoustic: .2 },
+    synthwave:  { human: .4,  soft: .4,  acoustic: .2 },
+    arcade:     { human: .3,  soft: .3,  acoustic: .15 },
+    industrial: { human: .25, soft: .25, acoustic: .1 },
+  };
+  const ORGANIC_OFF = { human: 0, soft: 0, acoustic: 0 };
+  let organic = ORGANIC_OFF;
+  let breathDepthGain;
+
+  const HUMAN_TIMING_MAX_S = .012;      // при 100 % и весе 1
+  const HUMAN_LEVEL_SPREAD = .15;
+  const HUMAN_DETUNE_CENTS = 8;
+  const HUMAN_TONE_SPREAD = .06;        // разброс высоты/частоты ударов
+  const HUMAN_WEIGHT = { downbeat: .3, pad: .5, melody: .7, ghost: 1 };   // сильные доли двигаем меньше, «призраков» больше
+  const LONG_NOTE_S = .35;
+  const SOFT_ATTACK_S = .02;
+  const SOFT_PAD_ATTACK_S = .08;
+  const SOFT_WAVE_BLEND = .7;           // доля треугольника в pulse-волне при 100 %
+  const BREATH_LFO_HZ = .17;
+  const BREATH_DEPTH_HZ = 350;
+  const BREATH_NOISE_LEVEL = .005;
+  const ACOUSTIC_LEAD_SHARE = .85;
+  const ACOUSTIC_KEYS_SHARE = .8;
+  const ACOUSTIC_BRUSH_SHARE = .9;
+  const ACOUSTIC_BASS_SHARE = .9;
+  const UPRIGHT_BASS_LEVEL = .2;
+
+  function updateOrganic() {
+    const level = sound.organic / ORGANIC_MAX_PERCENT;
+    const profile = ORGANIC_PROFILES[cassette.id] || ORGANIC_OFF;
+    const scaled = group => (ORGANIC_GROUPS_ENABLED[group] ? level * profile[group] : 0);
+    organic = { human: scaled('human'), soft: scaled('soft'), acoustic: scaled('acoustic') };
+    if (breathDepthGain) breathDepthGain.gain.setTargetAtTime(organic.soft * BREATH_DEPTH_HZ, audioCtx.currentTime, .1);
+  }
+
+  const randomSpread = () => Math.random() * 2 - 1;
+
+  // Группа 1. Каждое отклонение считается от идеальной сетки заново, поэтому дрейф между нотами не накапливается.
+  function humanizeTime(time, weight) {
+    if (!organic.human) return time;
+    return Math.max(time + randomSpread() * HUMAN_TIMING_MAX_S * organic.human * weight, audioCtx.currentTime);
+  }
+  const humanizeLevel = level => (organic.human ? level * (1 + randomSpread() * HUMAN_LEVEL_SPREAD * organic.human) : level);
+  const humanDetuneCents = () => (organic.human ? randomSpread() * HUMAN_DETUNE_CENTS * organic.human : 0);
+  const humanTone = () => (organic.human ? 1 + randomSpread() * HUMAN_TONE_SPREAD * organic.human : 1);
+
+  // Группа 2. Медленное «дыхание» частоты среза пэда: общий LFO (breathDepthGain) подключается к фильтру.
+  function breatheFilter(filter) {
+    if (organic.soft && breathDepthGain) breathDepthGain.connect(filter.frequency);
+  }
+
+  // Группа 2. Тихий шум смычка/дыхания под длинной нотой.
+  function addBreathNoise(startTime, duration, attackTime, output) {
+    if (!organic.soft) return;
+    const source = audioCtx.createBufferSource();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    source.buffer = noiseBuffer;
+    filter.type = 'bandpass';
+    filter.frequency.value = 2200;
+    filter.Q.value = .8;
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(BREATH_NOISE_LEVEL * organic.soft, startTime + Math.max(attackTime, .3));
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .3);
+    source.connect(filter).connect(gain).connect(output);
+    source.start(startTime, Math.random() * 1.5);
+    source.stop(startTime + duration + .4);
+  }
+
+  const EQ_LOW_HZ = 120;
+  const EQ_MID_HZ = 1000;
+  const EQ_MID_Q = .9;
+  const EQ_HIGH_HZ = 5000;
+  const EQ_SMOOTH_S = .03;          // постоянная времени сглаживания: ползунок двигается без щелчков
+  const EQ_TRIM_PER_DB = .4;        // на каждый дБ подъёма любой полосы общий уровень снижается на 0.4 дБ, чтобы не упираться в компрессор
+
+  // Выставляет усиление полос из sound; на лету — через setTargetAtTime.
+  function applyEq(smooth) {
+    if (!eqLowFilter) return;
+    const now = audioCtx.currentTime;
+    const setParam = (param, value) => {
+      if (smooth) param.setTargetAtTime(value, now, EQ_SMOOTH_S);
+      else param.value = value;
+    };
+    setParam(eqLowFilter.gain, sound.eqLow);
+    setParam(eqMidFilter.gain, sound.eqMid);
+    setParam(eqHighFilter.gain, sound.eqHigh);
+    const maxBoostDb = Math.max(0, sound.eqLow, sound.eqMid, sound.eqHigh);
+    setParam(eqTrimGain.gain, Math.pow(10, -EQ_TRIM_PER_DB * maxBoostDb / 20));
+  }
 
   function initAudioEngine() {
     if (audioCtx) return;
@@ -403,11 +556,26 @@
     // Общий фильтр нижних частот: у лофи даёт «плёночную» тусклость, у чипа открыт шире (см. buildMusicChain).
     tapeToneFilter = audioCtx.createBiquadFilter();
     tapeToneFilter.type = 'lowpass';
-    tapeToneFilter.connect(masterGain);
+
+    // Эквалайзер после тон-фильтра: живёт вне шины музыки (buildMusicChain её пересобирает), поэтому смена кассеты его не сбрасывает.
+    // VU-метр слушает выход эквалайзера, чтобы показывать то, что реально звучит.
+    eqLowFilter = audioCtx.createBiquadFilter();
+    eqLowFilter.type = 'lowshelf';
+    eqLowFilter.frequency.value = EQ_LOW_HZ;
+    eqMidFilter = audioCtx.createBiquadFilter();
+    eqMidFilter.type = 'peaking';
+    eqMidFilter.frequency.value = EQ_MID_HZ;
+    eqMidFilter.Q.value = EQ_MID_Q;
+    eqHighFilter = audioCtx.createBiquadFilter();
+    eqHighFilter.type = 'highshelf';
+    eqHighFilter.frequency.value = EQ_HIGH_HZ;
+    eqTrimGain = audioCtx.createGain();
+    tapeToneFilter.connect(eqLowFilter).connect(eqMidFilter).connect(eqHighFilter).connect(eqTrimGain).connect(masterGain);
+    applyEq(false);
 
     levelAnalyser = audioCtx.createAnalyser();
     levelAnalyser.fftSize = 512;
-    tapeToneFilter.connect(levelAnalyser);
+    eqTrimGain.connect(levelAnalyser);
 
     // Медленный LFO даёт эффект «плывущей» высоты тона (wow & flutter) всем голосам, что к нему подключены.
     const wowFlutterLfo = audioCtx.createOscillator();
@@ -416,6 +584,15 @@
     wowFlutterGain.gain.value = 7;
     wowFlutterLfo.connect(wowFlutterGain);
     wowFlutterLfo.start();
+
+    // Общий медленный LFO «дыхания» фильтров пэдов (глубина = «Органичность», при 0 % не слышен).
+    const breathLfo = audioCtx.createOscillator();
+    breathLfo.frequency.value = BREATH_LFO_HZ;
+    breathDepthGain = audioCtx.createGain();
+    breathDepthGain.gain.value = 0;
+    breathLfo.connect(breathDepthGain);
+    breathLfo.start();
+    updateOrganic();
 
     // «Тормоз ленты»: один источник смещения высоты в центах, подключается к detune каждого голоса (bendPitch).
     if (audioCtx.createConstantSource) {
@@ -568,32 +745,46 @@
   }
 
   // Экспоненциальная атака-затухание громкости: 0 → peakLevel → ~0.
-  function rampEnvelope(gain, startTime, peakLevel, attackTime, decayTime) {
+  // kind: 'drum' — удар (только разброс громкости), 'tone' — тональный голос (при «Органичности» атака мягче,
+  // общая длина та же), 'alert' — сигнал без изменений.
+  function rampEnvelope(gain, startTime, peakLevel, attackTime, decayTime, kind = 'drum') {
+    if (kind !== 'alert') peakLevel = humanizeLevel(peakLevel);
+    if (kind === 'tone' && organic.soft) {
+      const extraAttack = organic.soft * SOFT_ATTACK_S;
+      attackTime += extraAttack;
+      decayTime = Math.max(decayTime - extraAttack, decayTime * .5);
+    }
     gain.gain.setValueAtTime(0.0001, startTime);
     gain.gain.exponentialRampToValueAtTime(peakLevel, startTime + attackTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + attackTime + decayTime);
   }
 
   function playChord(startTime, midiNotes, duration, attackTime = .04) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.pad);
+    attackTime += organic.soft * SOFT_PAD_ATTACK_S;
     const chordFilter = audioCtx.createBiquadFilter();
     chordFilter.type = 'lowpass';
     chordFilter.frequency.value = 1500;
     chordFilter.connect(musicBus);
+    breatheFilter(chordFilter);
+    addBreathNoise(startTime, duration, attackTime, musicBus);
 
     midiNotes.forEach(note => {
+      const levelScale = humanizeLevel(1);
+      const driftCents = humanDetuneCents();
       ['sine', 'triangle'].forEach((waveType, voiceIndex) => {
         const isHarmonyVoice = voiceIndex === 1;
         const oscillator = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         oscillator.type = waveType;
         oscillator.frequency.value = midiToFrequency(note);
-        oscillator.detune.value = isHarmonyVoice ? 6 : -4;
+        oscillator.detune.value = (isHarmonyVoice ? 6 : -4) + driftCents;
         wowFlutterGain.connect(oscillator.detune);
         bendPitch(oscillator);
 
         gain.gain.setValueAtTime(0.0001, startTime);
-        gain.gain.exponentialRampToValueAtTime(isHarmonyVoice ? .018 : .045, startTime + attackTime);
-        gain.gain.exponentialRampToValueAtTime(isHarmonyVoice ? .006 : .018, startTime + duration * .7);
+        gain.gain.exponentialRampToValueAtTime((isHarmonyVoice ? .018 : .045) * levelScale, startTime + attackTime);
+        gain.gain.exponentialRampToValueAtTime((isHarmonyVoice ? .006 : .018) * levelScale, startTime + duration * .7);
         gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .4);
 
         oscillator.connect(gain).connect(chordFilter);
@@ -603,7 +794,44 @@
     });
   }
 
-  function playBassNote(startTime, midiNote, duration) {
+  // Контрабас-подобный бас (группа 3): синус + вторая гармоника, мягкое насыщение, щелчок атаки.
+  let uprightCurve;
+  function playUprightBass(startTime, midiNote, duration) {
+    if (!uprightCurve) {
+      uprightCurve = new Float32Array(1024);
+      for (let i = 0; i < uprightCurve.length; i++) uprightCurve[i] = Math.tanh(2 * ((i / (uprightCurve.length - 1)) * 2 - 1));
+    }
+    const frequency = midiToFrequency(midiNote);
+    const preGain = audioCtx.createGain();
+    preGain.gain.value = .8;
+    const shaper = audioCtx.createWaveShaper();
+    shaper.curve = uprightCurve;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 700;
+    const gain = audioCtx.createGain();
+    rampEnvelope(gain, startTime, UPRIGHT_BASS_LEVEL, .012, duration * .85, 'tone');
+    preGain.connect(shaper).connect(filter).connect(gain).connect(musicBus);
+
+    [[1, 1], [2, .3]].forEach(([multiplier, mix]) => {
+      const oscillator = audioCtx.createOscillator();
+      const partialGain = audioCtx.createGain();
+      oscillator.frequency.value = frequency * multiplier;
+      partialGain.gain.value = mix;
+      bendPitch(oscillator);
+      oscillator.connect(partialGain).connect(preGain);
+      oscillator.start(startTime);
+      oscillator.stop(startTime + duration + .1);
+    });
+    playNoiseHit(startTime, 'bandpass', 900, .035, .02, 1.2);   // щелчок струны
+  }
+
+  function playBassNote(startTime, midiNote, duration, allowUpright = false) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
+    if (allowUpright && organic.acoustic && Math.random() < organic.acoustic * ACOUSTIC_BASS_SHARE) {
+      playUprightBass(startTime, midiNote, duration);
+      return;
+    }
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     const filter = audioCtx.createBiquadFilter();
@@ -613,16 +841,17 @@
     filter.type = 'lowpass';
     filter.frequency.value = 400;
 
-    rampEnvelope(gain, startTime, .2, .02, duration);
+    rampEnvelope(gain, startTime, .2, .02, duration, 'tone');
     oscillator.connect(filter).connect(gain).connect(musicBus);
     oscillator.start(startTime);
     oscillator.stop(startTime + duration + .1);
   }
 
   function playKick(startTime) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    oscillator.frequency.setValueAtTime(110, startTime);
+    oscillator.frequency.setValueAtTime(110 * humanTone(), startTime);
     oscillator.frequency.exponentialRampToValueAtTime(42, startTime + .14);
     bendPitch(oscillator);
 
@@ -633,6 +862,8 @@
   }
 
   function playNoiseHit(startTime, filterType, frequency, peakLevel, decayTime, q = 1, output = musicBus) {
+    startTime = humanizeTime(startTime, filterType === 'highpass' ? HUMAN_WEIGHT.ghost : HUMAN_WEIGHT.downbeat);
+    frequency *= humanTone();
     const source = audioCtx.createBufferSource();
     const filter = audioCtx.createBiquadFilter();
     const gain = audioCtx.createGain();
@@ -647,15 +878,139 @@
     source.stop(startTime + decayTime + .05);
   }
 
+  // Щётка/шейкер (группа 3): фильтрованный шум с мягкой атакой и более длинным «шорохом» вместо сухого хай-хэта.
+  function playBrush(startTime, frequency, peakLevel, decayTime) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.ghost);
+    const source = audioCtx.createBufferSource();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    source.buffer = noiseBuffer;
+    filter.type = 'bandpass';
+    filter.frequency.value = frequency * .6 * humanTone();
+    filter.Q.value = .7;
+    const swishTime = Math.max(decayTime * 2.2, .07);
+    rampEnvelope(gain, startTime, peakLevel, .012, swishTime);
+    source.connect(filter).connect(gain).connect(musicBus);
+    source.start(startTime, Math.random() * 1.5);
+    source.stop(startTime + swishTime + .05);
+  }
+
+  // Хай-хэт: на «Органичности» часть ударов заменяется щёткой. На 0 % — ровно прежний playNoiseHit.
+  function playHat(startTime, frequency, peakLevel, decayTime) {
+    if (organic.acoustic && Math.random() < organic.acoustic * ACOUSTIC_BRUSH_SHARE) playBrush(startTime, frequency, peakLevel, decayTime);
+    else playNoiseHit(startTime, 'highpass', frequency, peakLevel, decayTime);
+  }
+
+  // Щипок (группа 3): алгоритм Карплуса-Стронга. Буфер генерируется на лету и кэшируется по ноте и варианту.
+  const PLUCK_SECONDS = 1.2;
+  const PLUCK_T60_S = 1.4;
+  const PLUCK_VARIANTS = 3;
+  const PLUCK_CACHE_LIMIT = 40;
+  const PLUCK_LEVEL = .14;
+  const pluckCache = new Map();
+
+  function getPluckBuffer(midiNote, variant) {
+    const key = `${midiNote}:${variant}`;
+    if (pluckCache.has(key)) return pluckCache.get(key);
+
+    const sampleRate = audioCtx.sampleRate;
+    const frequency = midiToFrequency(midiNote);
+    const period = Math.max(2, Math.round(sampleRate / frequency));
+    const length = Math.floor(sampleRate * PLUCK_SECONDS);
+    const buffer = audioCtx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    const line = new Float32Array(period);
+    let mean = 0;
+    for (let i = 0; i < period; i++) {
+      line[i] = Math.random() * 2 - 1;
+      mean += line[i] / period;
+    }
+    for (let i = 0; i < period; i++) line[i] -= mean;
+
+    const loss = Math.pow(.001, 1 / (frequency * PLUCK_T60_S));   // потеря за один проход линии: −60 дБ за PLUCK_T60_S
+    let peak = 1e-6;
+    for (let i = 0, index = 0; i < length; i++, index = (index + 1) % period) {
+      const current = line[index];
+      data[i] = current;
+      line[index] = loss * .5 * (current + line[(index + 1) % period]);
+      peak = Math.max(peak, Math.abs(current));
+    }
+    for (let i = 0; i < length; i++) data[i] /= peak;
+
+    if (pluckCache.size >= PLUCK_CACHE_LIMIT) pluckCache.delete(pluckCache.keys().next().value);
+    pluckCache.set(key, buffer);
+    return buffer;
+  }
+
+  function playPluck(startTime, midiNote, peakLevel = PLUCK_LEVEL) {
+    const source = audioCtx.createBufferSource();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    source.buffer = getPluckBuffer(midiNote, Math.floor(Math.random() * PLUCK_VARIANTS));
+    source.detune.value = humanDetuneCents();
+    wowFlutterGain.connect(source.detune);
+    bendPitch(source);
+    filter.type = 'lowpass';
+    filter.frequency.value = 3200;
+
+    peakLevel = humanizeLevel(peakLevel);
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(peakLevel, startTime + .003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + PLUCK_SECONDS);
+    source.connect(filter).connect(gain);
+    gain.connect(musicBus);
+    gain.connect(echoDelay);
+    source.start(startTime);
+    source.stop(startTime + PLUCK_SECONDS);
+  }
+
+  // FM-клавиши (группа 3): электропиано или колокольчик; модулятор быстро затухает, поэтому «удар» яркий, а хвост мягкий.
+  const FM_PRESETS = [
+    { ratio: 1,    index: 1.6, indexDecay: .5,  decay: 1.6 },   // электропиано
+    { ratio: 3.51, index: 2.2, indexDecay: .25, decay: 1.2 },   // колокольчик/маримба
+  ];
+
+  function playFmKey(startTime, midiNote, peakLevel = .04, withEcho = true) {
+    const preset = FM_PRESETS[Math.floor(Math.random() * FM_PRESETS.length)];
+    const frequency = midiToFrequency(midiNote);
+    const carrier = audioCtx.createOscillator();
+    const modulator = audioCtx.createOscillator();
+    const modulationDepth = audioCtx.createGain();
+    const gain = audioCtx.createGain();
+    carrier.frequency.value = frequency;
+    modulator.frequency.value = frequency * preset.ratio;
+    modulationDepth.gain.setValueAtTime(frequency * preset.index, startTime);
+    modulationDepth.gain.exponentialRampToValueAtTime(frequency * .02, startTime + preset.indexDecay);
+    modulator.connect(modulationDepth).connect(carrier.frequency);
+    bendPitch(carrier);
+    bendPitch(modulator);
+
+    rampEnvelope(gain, startTime, peakLevel, .004, preset.decay, 'tone');
+    carrier.connect(gain);
+    gain.connect(musicBus);
+    if (withEcho) gain.connect(echoDelay);
+    [carrier, modulator].forEach(oscillator => {
+      oscillator.start(startTime);
+      oscillator.stop(startTime + preset.decay + .1);
+    });
+  }
+
   function playLeadNote(startTime, midiNote) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.melody);
+    if (organic.acoustic && Math.random() < organic.acoustic * ACOUSTIC_LEAD_SHARE) {
+      if (Math.random() < .5) playPluck(startTime, midiNote);
+      else playFmKey(startTime, midiNote);
+      return;
+    }
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     oscillator.type = 'sine';
     oscillator.frequency.value = midiToFrequency(midiNote);
+    oscillator.detune.value = humanDetuneCents();
     wowFlutterGain.connect(oscillator.detune);
     bendPitch(oscillator);
 
-    rampEnvelope(gain, startTime, .05, .02, .7);
+    rampEnvelope(gain, startTime, .05, .02, .7, 'tone');
     oscillator.connect(gain);
     gain.connect(musicBus);
     gain.connect(echoDelay);
@@ -673,7 +1028,7 @@
       const gain = audioCtx.createGain();
       oscillator.type = 'sine';
       oscillator.frequency.value = frequency;
-      rampEnvelope(gain, startTime + delayOffset, .12, .01, 1.1);
+      rampEnvelope(gain, startTime + delayOffset, .12, .01, 1.1, 'alert');
       oscillator.connect(gain).connect(masterGain);
       oscillator.start(startTime + delayOffset);
       oscillator.stop(startTime + delayOffset + 1.2);
@@ -698,14 +1053,14 @@
     let root = track.rootNote + degree;
     if (root > track.rootNote + 6) root -= 12; // держим корень аккорда в пределах одной октавы
 
-    const drumsActive = track.drums !== false && bar >= INTRO_BARS && bar < track.barCount - OUTRO_BARS;
+    const drumsActive = sound.drums && track.drums !== false && bar >= INTRO_BARS && bar < track.barCount - OUTRO_BARS;
 
     if (positionInBar === 0 && bar % chordBars === 0) {
       const chordNotes = CHORD_INTERVALS[chordQuality].map(interval => root + interval);
       playChord(time, chordNotes, stepDuration * STEPS_PER_BAR * chordBars, track.padAttack);
     }
     if (track.bassSteps.includes(positionInBar)) {
-      playBassNote(time, root - 12, stepDuration * (track.bassLengthSteps || 3));
+      playBassNote(time, root - 12, stepDuration * (track.bassLengthSteps || 3), track.drums !== false);
     }
 
     if (drumsActive) {
@@ -714,13 +1069,13 @@
 
       if (positionInBar % 2 === 0) {
         const hatPeakLevel = positionInBar % 4 ? .025 : .04;
-        playNoiseHit(time, 'highpass', 7500, hatPeakLevel, .05);
-      } else if (Math.random() < RANDOM_HI_HAT_CHANCE) {
-        playNoiseHit(time, 'highpass', 8000, .012, .03);
+        playHat(time, 7500, hatPeakLevel, .05);
+      } else if (Math.random() < RANDOM_HI_HAT_CHANCE * sound.density) {
+        playHat(time, 8000, .012, .03);
       }
     }
 
-    if (bar >= MELODY_START_BAR && positionInBar % 2 === 0 && Math.random() < track.leadDensity) {
+    if (bar >= MELODY_START_BAR && positionInBar % 2 === 0 && Math.random() < track.leadDensity * sound.density) {
       const scale = SCALE_INTERVALS[track.scaleMode];
       const scaleStep = scale[Math.floor(Math.random() * scale.length)];
       const octaveUp = Math.random() < .25 ? 12 : 0;
@@ -739,28 +1094,44 @@
   const pulseWaveCache = {};
   const PULSE_HARMONICS = 48;
 
-  function getPulseWave(duty) {
-    if (!pulseWaveCache[duty]) {
+  // softness (0…1, «Органичность») подмешивает к импульсу треугольник: ряд сглаживается, звук мягче.
+  // Кэш по скважности и ступени мягкости (шаг 0.1), поэтому лишних узлов в графе нет. При 0 волна прежняя.
+  const PULSE_SOFT_STEPS = 10;
+
+  function getPulseWave(duty, softness = 0) {
+    const softLevel = Math.round(softness * PULSE_SOFT_STEPS);
+    const cacheKey = softLevel ? `${duty}:${softLevel}` : duty;
+    if (!pulseWaveCache[cacheKey]) {
       const real = new Float32Array(PULSE_HARMONICS + 1);
       const imag = new Float32Array(PULSE_HARMONICS + 1);
       for (let n = 1; n <= PULSE_HARMONICS; n++) {
         real[n] = Math.sin(2 * Math.PI * n * duty) / (n * Math.PI);
         imag[n] = 2 * Math.sin(Math.PI * n * duty) ** 2 / (n * Math.PI);
       }
-      pulseWaveCache[duty] = audioCtx.createPeriodicWave(real, imag);
+      if (softLevel) {
+        const blend = (softLevel / PULSE_SOFT_STEPS) * SOFT_WAVE_BLEND;
+        const fundamental = Math.hypot(real[1], imag[1]);
+        for (let n = 1; n <= PULSE_HARMONICS; n++) {
+          const triangle = n % 2 ? ((n - 1) / 2 % 2 ? -1 : 1) * fundamental / (n * n) : 0;
+          real[n] *= 1 - blend;
+          imag[n] = imag[n] * (1 - blend) + triangle * blend;
+        }
+      }
+      pulseWaveCache[cacheKey] = audioCtx.createPeriodicWave(real, imag);
     }
-    return pulseWaveCache[duty];
+    return pulseWaveCache[cacheKey];
   }
 
   // Один голос «NES-гитары»/лида: pulse-волна с быстрой атакой и затуханием за duration.
   function playPulse(startTime, midiNote, duration, duty, peakLevel, withEcho = false) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.melody);
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    oscillator.setPeriodicWave(getPulseWave(duty));
+    oscillator.setPeriodicWave(getPulseWave(duty, organic.soft));   // на «Органичности» волна мягче: гармоники смешаны с треугольником
     oscillator.frequency.value = midiToFrequency(midiNote);
     bendPitch(oscillator);
 
-    rampEnvelope(gain, startTime, peakLevel, .004, duration);
+    rampEnvelope(gain, startTime, peakLevel, .004, duration, 'tone');
     oscillator.connect(gain).connect(musicBus);
     if (withEcho) gain.connect(echoDelay);
     oscillator.start(startTime);
@@ -768,23 +1139,25 @@
   }
 
   function playTriangleBass(startTime, midiNote, duration) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     oscillator.type = 'triangle';
     oscillator.frequency.value = midiToFrequency(midiNote);
     bendPitch(oscillator);
 
-    rampEnvelope(gain, startTime, .26, .006, duration);
+    rampEnvelope(gain, startTime, .26, .006, duration, 'tone');
     oscillator.connect(gain).connect(musicBus);
     oscillator.start(startTime);
     oscillator.stop(startTime + duration + .1);
   }
 
   function playChipKick(startTime) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     oscillator.type = 'triangle';
-    oscillator.frequency.setValueAtTime(180, startTime);
+    oscillator.frequency.setValueAtTime(180 * humanTone(), startTime);
     oscillator.frequency.exponentialRampToValueAtTime(46, startTime + .1);
     bendPitch(oscillator);
 
@@ -796,21 +1169,25 @@
 
   // «Холодный» пэд: тихая pulse 50% с медленной атакой и тусклым фильтром.
   function playChipPad(startTime, midiNotes, duration) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.pad);
     const padFilter = audioCtx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.value = 1100;
     padFilter.connect(musicBus);
+    breatheFilter(padFilter);
 
     midiNotes.forEach(note => {
       const oscillator = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
+      const levelScale = humanizeLevel(1);
       oscillator.setPeriodicWave(getPulseWave(.5));
       oscillator.frequency.value = midiToFrequency(note);
+      oscillator.detune.value = humanDetuneCents();
       bendPitch(oscillator);
 
       gain.gain.setValueAtTime(0.0001, startTime);
-      gain.gain.exponentialRampToValueAtTime(.02, startTime + .6);
-      gain.gain.exponentialRampToValueAtTime(.012, startTime + duration * .8);
+      gain.gain.exponentialRampToValueAtTime(.02 * levelScale, startTime + .6);
+      gain.gain.exponentialRampToValueAtTime(.012 * levelScale, startTime + duration * .8);
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .3);
       oscillator.connect(gain).connect(padFilter);
       oscillator.start(startTime);
@@ -822,6 +1199,9 @@
   const CHIP_MOTIF_STEPS = STEPS_PER_BAR * 2;
   const CHIP_DEFAULT_BASS_STEPS = [0, 4, 8, 12];
 
+  // Ползунок «Плотность» ниже 1× прореживает нотные партии (арпеджио, лид, стабы); на 1× и выше случайность не вызывается.
+  const passesDensity = () => sound.density >= 1 || Math.random() < sound.density;
+
   // Планирует один 1/16-шаг SIDE B: пэд, бас, «чугги», арпеджио, лид и ударные.
   function scheduleChipStep(track, stepIndex, time, stepDuration) {
     const bar = Math.floor(stepIndex / STEPS_PER_BAR);
@@ -831,7 +1211,8 @@
 
     const isIntro = bar < INTRO_BARS;
     const isOutro = bar >= track.barCount - OUTRO_BARS;
-    const drumsActive = !isIntro && !isOutro;
+    const bandActive = !isIntro && !isOutro;        // рифф и бас играют в основной части трека
+    const drumsActive = bandActive && sound.drums;  // барабаны можно выключить ползунком
     const barDuration = stepDuration * STEPS_PER_BAR;
 
     if (positionInBar === 0 && bar % 2 === 0) {
@@ -839,21 +1220,21 @@
       playChipPad(time, padIntervals.map(interval => barRoot + interval), barDuration * 2);
     }
 
-    if (drumsActive) {
+    if (bandActive) {
       if ((track.bassSteps || CHIP_DEFAULT_BASS_STEPS).includes(positionInBar)) playTriangleBass(time, barRoot, stepDuration * (track.bassLength || 3.4));
 
       const riffOffset = track.riff[positionInBar];
       if (riffOffset !== null) playPulse(time, barRoot + 12 + riffOffset, stepDuration * 1.7, track.riffDuty || .25, track.riffLevel || .085);
     }
 
-    if (isIntro || section === 1 || section === 3) {
+    if ((isIntro || section === 1 || section === 3) && passesDensity()) {
       const arpOffset = track.arp[positionInBar % track.arp.length];
       playPulse(time, barRoot + 24 + arpOffset, stepDuration * 1.4, track.arpDuty || .125, track.arpLevel || .02);
     }
 
     if (bar >= MELODY_START_BAR && (section === 2 || section === 3)) {
       const leadOffset = track.lead[(bar % 2) * STEPS_PER_BAR + positionInBar];
-      if (leadOffset !== null) playPulse(time, barRoot + 24 + leadOffset, stepDuration * 2.2, track.leadDuty || .25, .05, true);
+      if (leadOffset !== null && passesDensity()) playPulse(time, barRoot + 24 + leadOffset, stepDuration * 2.2, track.leadDuty || .25, .05, true);
     }
 
     if (drumsActive) {
@@ -861,7 +1242,7 @@
       if (positionInBar === 4 || positionInBar === 12) playNoiseHit(time, 'bandpass', 2600, .2, .13, .6);
       if (track.metal !== false && positionInBar === 14 && bar % 4 === 3) playNoiseHit(time, 'bandpass', 4200, .08, .4, 10); // «железный» удар
       if (bar % 4 === 3 && positionInBar >= 12) playNoiseHit(time, 'bandpass', 2600, .1, .08, .6);    // малый барабан-филл
-      if (positionInBar % 2 === 0) playNoiseHit(time, 'highpass', 9500, positionInBar % 4 ? .02 : .032, .03);
+      if (positionInBar % 2 === 0) playHat(time, 9500, positionInBar % 4 ? .02 : .032, .03);
     }
   }
 
@@ -869,6 +1250,11 @@
 
   // Нота пианино: треугольник + два тихих обертона, быстрая атака и долгое затухание. Идёт и в эхо.
   function playPianoNote(startTime, midiNote, peakLevel = .07) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.melody);
+    if (organic.acoustic && Math.random() < organic.acoustic * ACOUSTIC_KEYS_SHARE) {
+      playFmKey(startTime, midiNote, peakLevel);
+      return;
+    }
     const toneFilter = audioCtx.createBiquadFilter();
     toneFilter.type = 'lowpass';
     toneFilter.frequency.value = 2600;
@@ -881,7 +1267,7 @@
       oscillator.type = waveType;
       oscillator.frequency.value = midiToFrequency(midiNote) * multiplier;
       bendPitch(oscillator);
-      rampEnvelope(gain, startTime, peakLevel * mix, .006, 2.2);
+      rampEnvelope(gain, startTime, peakLevel * mix, .006, 2.2, 'tone');
       oscillator.connect(gain).connect(toneFilter);
       oscillator.start(startTime);
       oscillator.stop(startTime + 2.4);
@@ -913,7 +1299,7 @@
       playNoiseHit(time + Math.random() * stepDuration, 'bandpass', 2500 + Math.random() * 4000, .015 + Math.random() * .03, .025, 5);
     }
 
-    if (bar >= RAIN_PIANO_START_BAR && positionInBar % 4 === 0 && Math.random() < track.pianoDensity) {
+    if (bar >= RAIN_PIANO_START_BAR && positionInBar % 4 === 0 && Math.random() < track.pianoDensity * sound.density) {
       const note = track.rootNote + 12 + track.motif[rainPianoCursor++ % track.motif.length];
       playPianoNote(time, note);
       if (Math.random() < RAIN_LOW_NOTE_CHANCE) playPianoNote(time + stepDuration * 2, note - 12, .05);
@@ -922,12 +1308,14 @@
 
   // Пилообразный голос с фильтром. sends: эхо и/или реверб.
   function playSaw(startTime, midiNote, duration, peakLevel, cutoffHz, { echo = false, reverb = false, detuneCents = 0, attack = .008 } = {}) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.pad);
+    const driftCents = duration > LONG_NOTE_S ? humanDetuneCents() : 0;
     const filter = audioCtx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = cutoffHz;
     filter.Q.value = 2;
     const gain = audioCtx.createGain();
-    rampEnvelope(gain, startTime, peakLevel, attack, duration);
+    rampEnvelope(gain, startTime, peakLevel, attack, duration, 'tone');
     filter.connect(gain);
     gain.connect(musicBus);
     if (echo) gain.connect(echoDelay);
@@ -938,7 +1326,7 @@
       const oscillator = audioCtx.createOscillator();
       oscillator.type = 'sawtooth';
       oscillator.frequency.value = midiToFrequency(midiNote);
-      oscillator.detune.value = cents;
+      oscillator.detune.value = cents + driftCents;
       bendPitch(oscillator);
       oscillator.connect(filter);
       oscillator.start(startTime);
@@ -948,23 +1336,28 @@
 
   // Широкий пэд из двух расстроенных пил на каждую ноту; медленная атака, тёмный фильтр, реверб.
   function playSynthPad(startTime, midiNotes, duration) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.pad);
     const padFilter = audioCtx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.value = 1300;
     padFilter.connect(musicBus);
     if (reverbSend) padFilter.connect(reverbSend);
+    breatheFilter(padFilter);
+    addBreathNoise(startTime, duration, .5, padFilter);
 
     midiNotes.forEach(note => {
+      const levelScale = humanizeLevel(1);
+      const driftCents = humanDetuneCents();
       [-9, 9].forEach(cents => {
         const oscillator = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         oscillator.type = 'sawtooth';
         oscillator.frequency.value = midiToFrequency(note);
-        oscillator.detune.value = cents;
+        oscillator.detune.value = cents + driftCents;
         bendPitch(oscillator);
         gain.gain.setValueAtTime(0.0001, startTime);
-        gain.gain.exponentialRampToValueAtTime(.011, startTime + .5);
-        gain.gain.exponentialRampToValueAtTime(.007, startTime + duration * .8);
+        gain.gain.exponentialRampToValueAtTime(.011 * levelScale, startTime + .5);
+        gain.gain.exponentialRampToValueAtTime(.007 * levelScale, startTime + duration * .8);
         gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration + .3);
         oscillator.connect(gain).connect(padFilter);
         oscillator.start(startTime);
@@ -975,6 +1368,7 @@
 
   // «Гейтед» малый: шум держится на уровне и обрывается резко, как у реверба с гейтом 80-х.
   function playGatedSnare(startTime) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
     const source = audioCtx.createBufferSource();
     const filter = audioCtx.createBiquadFilter();
     const gain = audioCtx.createGain();
@@ -1013,39 +1407,41 @@
 
     const isIntro = bar < INTRO_BARS;
     const isOutro = bar >= track.barCount - OUTRO_BARS;
-    const drumsActive = !isIntro && !isOutro;
+    const bandActive = !isIntro && !isOutro;
+    const drumsActive = bandActive && sound.drums;
 
     if (positionInBar === 0) {
       echoDelay.delayTime.setValueAtTime(stepDuration * 3, time);   // эхо «с точкой» (3/16)
       if (bar % 2 === 0) playSynthPad(time, [chordRoot + 12, chordRoot + 12 + third, chordRoot + 19, chordRoot + 24], stepDuration * STEPS_PER_BAR * 2);
     }
 
-    if (drumsActive && positionInBar % 2 === 0) {
+    if (bandActive && positionInBar % 2 === 0) {
       playSaw(time, chordRoot + (positionInBar % 8 === 6 ? 12 : 0), stepDuration * 1.6, .13, 520);
     }
 
-    if (isIntro || section === 1 || section === 3) {
+    if ((isIntro || section === 1 || section === 3) && passesDensity()) {
       const arpInterval = [0, third, 7, 12][track.arp[positionInBar]];
       playSaw(time, chordRoot + 24 + arpInterval, stepDuration * 1.3, .026, 3200, { echo: true });
     }
 
     if (bar >= MELODY_START_BAR && (section === 2 || section === 3)) {
       const leadOffset = track.lead[(bar % 2) * STEPS_PER_BAR + positionInBar];
-      if (leadOffset !== null) playSaw(time, track.rootNote + 36 + leadOffset, stepDuration * 2.6, .03, 2600, { echo: true, reverb: true, detuneCents: 7, attack: .02 });
+      if (leadOffset !== null && passesDensity()) playSaw(time, track.rootNote + 36 + leadOffset, stepDuration * 2.6, .03, 2600, { echo: true, reverb: true, detuneCents: 7, attack: .02 });
     }
 
     if (drumsActive) {
       if (track.kickSteps.includes(positionInBar)) playKick(time);
       if (positionInBar === 4 || positionInBar === 12) playGatedSnare(time);
-      if (positionInBar % 2 === 0) playNoiseHit(time, 'highpass', 9000, positionInBar % 4 ? .034 : .02, positionInBar % 4 ? .07 : .03);
+      if (positionInBar % 2 === 0) playHat(time, 9000, positionInBar % 4 ? .034 : .02, positionInBar % 4 ? .07 : .03);
     }
   }
 
   // Глубокий кик: синус с коротким падением высоты и длинным хвостом.
   function playDeepKick(startTime) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    oscillator.frequency.setValueAtTime(96, startTime);
+    oscillator.frequency.setValueAtTime(96 * humanTone(), startTime);
     oscillator.frequency.exponentialRampToValueAtTime(36, startTime + .16);
     bendPitch(oscillator);
     rampEnvelope(gain, startTime, .46, .004, .5);
@@ -1056,12 +1452,13 @@
 
   // Стаб аккорда: короткие пилы через резонансный фильтр, звучат и сухими, и в эхо с обратной связью.
   function playDubStab(startTime, midiNotes, duration, cutoffHz) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.pad);
     const filter = audioCtx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = cutoffHz;
     filter.Q.value = 4;
     const gain = audioCtx.createGain();
-    rampEnvelope(gain, startTime, .028, .004, duration);
+    rampEnvelope(gain, startTime, .028, .004, duration, 'tone');
     filter.connect(gain);
     gain.connect(musicBus);
     gain.connect(echoDelay);
@@ -1078,11 +1475,12 @@
   }
 
   function playSubBass(startTime, midiNote, duration) {
+    startTime = humanizeTime(startTime, HUMAN_WEIGHT.downbeat);
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     oscillator.frequency.value = midiToFrequency(midiNote);
     bendPitch(oscillator);
-    rampEnvelope(gain, startTime, .14, .03, duration);
+    rampEnvelope(gain, startTime, .14, .03, duration, 'tone');
     oscillator.connect(gain).connect(musicBus);
     oscillator.start(startTime);
     oscillator.stop(startTime + duration + .1);
@@ -1100,12 +1498,14 @@
     if (positionInBar === 0) echoDelay.delayTime.setValueAtTime(stepDuration * 3, time);   // эхо «с точкой» (3/16)
     if (positionInBar === 2 && !isOutro) playSubBass(time, barRoot - 12, stepDuration * 6);
 
-    if (track.kickSteps.includes(positionInBar) && !(isOutro && bar % 2)) playDeepKick(time);
-    if (positionInBar % 4 === 2) playNoiseHit(time, 'highpass', 9000, .028, .08);
-    else if (positionInBar % 2 === 1) playNoiseHit(time, 'highpass', 10000, .008, .02);
-    if (positionInBar === 12 && bar % 2 === 1 && !isOutro) playNoiseHit(time, 'bandpass', 1500, .12, .05, 4, echoDelay);   // рим только в эхо
+    if (sound.drums) {
+      if (track.kickSteps.includes(positionInBar) && !(isOutro && bar % 2)) playDeepKick(time);
+      if (positionInBar % 4 === 2) playHat(time, 9000, .028, .08);
+      else if (positionInBar % 2 === 1) playHat(time, 10000, .008, .02);
+      if (positionInBar === 12 && bar % 2 === 1 && !isOutro) playNoiseHit(time, 'bandpass', 1500, .12, .05, 4, echoDelay);   // рим только в эхо
+    }
 
-    if (bar >= DUB_STAB_START_BAR && !isOutro && track.stabSteps.includes(positionInBar)) {
+    if (bar >= DUB_STAB_START_BAR && !isOutro && track.stabSteps.includes(positionInBar) && passesDensity()) {
       const breath = .5 + .5 * Math.sin((stepIndex / (STEPS_PER_BAR * 8)) * Math.PI * 2);   // фильтр медленно открывается и закрывается
       const cutoff = track.cutoffBase + track.cutoffDepth * breath;
       playDubStab(time, track.stab.map(interval => barRoot + 12 + interval), stepDuration * 1.4, cutoff);
@@ -1127,7 +1527,7 @@
 
     while (nextStepTime < audioCtx.currentTime + scheduleAhead) {
       const track = getTrack();
-      const stepDuration = 60 / track.bpm / 4;
+      const stepDuration = 60 / getTrackBpm(track) / 4;
       const swingOffset = state.step % 2 ? track.swingAmount * stepDuration : 0;
 
       ENGINES[cassette.engine](track, state.step, nextStepTime + swingOffset, stepDuration);
@@ -1272,6 +1672,102 @@
     if (masterGain) masterGain.gain.setTargetAtTime(getVolumeLevel(), audioCtx.currentTime, .05);
   };
 
+  /* ================= Панель звука ⚙ ================= */
+
+  const hasDrums = () => cassette.engine !== 'noise' && cassette.tracks.some(track => track.drums !== false);
+
+  const formatDb = value => `${value > 0 ? '+' : ''}${value.toFixed(1)} дБ`;
+
+  const SOUND_SLIDERS = {
+    sndDensity: { key: 'density', format: value => `×${value.toFixed(2)}` },
+    sndEnergy: { key: 'energy', format: value => `${value > 0 ? '+' : ''}${value} BPM` },
+    sndEqLow: { key: 'eqLow', format: formatDb },
+    sndEqMid: { key: 'eqMid', format: formatDb },
+    sndEqHigh: { key: 'eqHigh', format: formatDb },
+    sndOrganic: { key: 'organic', format: value => `${value}%` },
+  };
+
+  // Пресеты эквалайзера: ПЛОСКО — единственный сброс только EQ.
+  const EQ_PRESETS = {
+    sndEqFlat: { eqLow: 0, eqMid: 0, eqHigh: 0 },
+    sndEqWarm: { eqLow: 3, eqMid: 0, eqHigh: -3 },
+    sndEqClear: { eqLow: 0, eqMid: 0, eqHigh: 3 },
+  };
+
+  function renderSoundPanel() {
+    Object.entries(SOUND_SLIDERS).forEach(([id, { key, format }]) => {
+      byId(id).value = sound[key];
+      byId(`${id}Out`).textContent = format(sound[key]);
+    });
+    const drumsButton = byId('sndDrums');
+    const available = hasDrums();
+    drumsButton.disabled = !available;
+    drumsButton.setAttribute('aria-pressed', String(available && sound.drums));
+    drumsButton.classList.toggle('on', available && sound.drums);
+    drumsButton.textContent = !available ? 'НЕТ УДАРНЫХ' : sound.drums ? 'ВКЛ' : 'ВЫКЛ';
+  }
+
+  // Применяет изменения настроек: обновить sound, сохранить, обновить подписи и то, что от них зависит.
+  function changeSounds(changes) {
+    sound = sanitizeSoundPrefs({ ...sound, ...changes });
+    saveSound();
+    updateOrganic();
+    renderSoundPanel();
+    if (audioCtx) applyEq(true);
+    if ('energy' in changes) {
+      renderPlaylist();
+      renderTrackInfo();
+      renderStatus();
+    }
+  }
+
+  const changeSound = (key, value) => changeSounds({ [key]: value });
+
+  Object.entries(SOUND_SLIDERS).forEach(([id, { key }]) => {
+    byId(id).oninput = () => changeSound(key, Number(byId(id).value));
+  });
+  Object.entries(EQ_PRESETS).forEach(([id, values]) => {
+    byId(id).onclick = () => changeSounds(values);
+  });
+  byId('sndDrums').onclick = () => changeSound('drums', !sound.drums);
+
+  byId('sndReset').onclick = () => {
+    sound = sanitizeSoundPrefs(null);
+    saveSound();
+    updateOrganic();
+    renderSoundPanel();
+    if (audioCtx) applyEq(true);
+    renderPlaylist();
+    renderTrackInfo();
+    renderStatus();
+  };
+
+  function openSoundPanel() {
+    renderSoundPanel();
+    byId('soundPanel').hidden = false;
+    byId('soundBackdrop').hidden = false;
+    byId('soundBtn').setAttribute('aria-expanded', 'true');
+    byId('sndDensity').focus({ preventScroll: true });
+  }
+
+  function closeSoundPanel() {
+    if (byId('soundPanel').hidden) return;
+    byId('soundPanel').hidden = true;
+    byId('soundBackdrop').hidden = true;
+    byId('soundBtn').setAttribute('aria-expanded', 'false');
+    byId('soundBtn').focus({ preventScroll: true });
+  }
+
+  byId('soundBtn').onclick = () => (byId('soundPanel').hidden ? openSoundPanel() : closeSoundPanel());
+  byId('soundClose').onclick = closeSoundPanel;
+  byId('soundBackdrop').onclick = closeSoundPanel;
+  document.addEventListener('keydown', event => {
+    if (event.code === 'Escape' && !byId('soundPanel').hidden) {
+      event.preventDefault();
+      closeSoundPanel();
+    }
+  });
+
   const RESET_CONFIRM_WINDOW_MS = 3000;
   let resetConfirmArmedAt = 0;
 
@@ -1299,7 +1795,7 @@
   };
 
   document.addEventListener('keydown', event => {
-    if (event.code === 'Space' && event.target.tagName !== 'INPUT' && !event.target.closest('.shelf')) {
+    if (event.code === 'Space' && event.target.tagName !== 'INPUT' && !event.target.closest('.shelf, .sound-panel')) {
       event.preventDefault();
       byId('play').click();
     }
@@ -1564,7 +2060,7 @@
     const track = getTrack();
     byId('tName').textContent = track.name;
     byId('tNum').textContent = `${padZero(state.trackIndex + 1)}/${padZero(cassette.tracks.length)}`;
-    byId('tInfo').textContent = `${track.bpm} BPM · ${track.keyLabel}`;
+    byId('tInfo').textContent = `${getTrackBpm(track)} BPM · ${track.keyLabel}`;
 
     [...byId('playlist').children].forEach((item, index) => {
       item.classList.toggle('cur', index === state.trackIndex);
@@ -1581,7 +2077,7 @@
 
   function renderPlaylist() {
     byId('playlist').innerHTML = cassette.tracks.map((track, index) => (
-      `<li data-i="${index}"><span>${padZero(index + 1)} · ${track.name}</span><span>${track.bpm} BPM · ${formatTrackTime(track.lengthSeconds)}</span></li>`
+      `<li data-i="${index}"><span>${padZero(index + 1)} · ${track.name}</span><span>${getTrackBpm(track)} BPM · ${formatTrackTime(getTrackLengthSeconds(track))}</span></li>`
     )).join('');
   }
 
@@ -1670,7 +2166,8 @@
     const totalPauseMs = state.pauseMs + (playbackMode === 'paused' ? now - pauseStartedAt : 0);
     byId('pauses').textContent = `${state.pauseCount} · ${Math.round(totalPauseMs / MINUTE_MS)}м`;
     byId('breaks').textContent = state.breakCount;
-    byId('tTime').textContent = `${formatTrackTime((state.step / track.stepCount) * track.lengthSeconds)} / ${formatTrackTime(track.lengthSeconds)}`;
+    const trackLengthSeconds = getTrackLengthSeconds(track);
+    byId('tTime').textContent = `${formatTrackTime((state.step / track.stepCount) * trackLengthSeconds)} / ${formatTrackTime(trackLengthSeconds)}`;
     byId('state').textContent = swapPhase || (isOnCall && playbackMode === 'playing' ? '☎ CALL' : STATUS_LABELS[playbackMode]);
 
     const playButton = byId('play');
@@ -1827,10 +2324,12 @@
       state.step = 0;
       saveState();
     }
+    updateOrganic();
     if (audioCtx) buildMusicChain();
     renderCassette();
     renderPlaylist();
     renderTrackInfo();
+    renderSoundPanel();
   }
 
   // Мини-копия деки для полки: тот же SVG, но с уникальными id (иначе градиенты берутся от чужой темы).
@@ -2033,10 +2532,12 @@
 
   /* ================= Инициализация ================= */
 
+  updateOrganic();
   renderPlaylist();
   renderCassette();
   renderTrackInfo();
   renderRhythm();
+  renderSoundPanel();
   renderStatus();
   maybeSuggestRhythm();
 

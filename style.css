@@ -529,6 +529,120 @@ button.hot {
   min-width: 0;
 }
 
+.volrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.volrow .vol {
+  flex: 1;
+  min-width: 0;
+}
+button.gear {
+  min-height: 36px;
+  min-width: 44px;
+  padding: 4px 10px;
+  font-size: 1.05rem;
+}
+
+.sound-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, .5);
+}
+.sound-panel {
+  position: fixed;
+  z-index: 21;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin-inline: auto;
+  width: min(100%, 460px);
+  max-height: min(88dvh, 680px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(180deg, var(--shell-2), var(--shell));
+  border: 1px solid var(--edge);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 -20px 50px -10px rgba(0, 0, 0, .7);
+  animation: sound-sheet-in .18s ease-out;
+}
+@keyframes sound-sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+.sound-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sound-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.sound-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sound-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  font-family: var(--f-mono);
+  font-size: .78rem;
+  color: var(--ink);
+  letter-spacing: .06em;
+}
+.sound-row output {
+  color: var(--amber);
+}
+.sound-row input[type="range"] {
+  grid-column: 1 / -1;
+  min-width: 0;
+  accent-color: var(--pink);
+}
+.sound-group h3 {
+  margin: 0;
+  font-size: .78rem;
+  font-family: var(--f-mono);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.sound-note {
+  margin: 0;
+  font-size: .72rem;
+  line-height: 1.4;
+  color: var(--dim);
+}
+.sound-presets {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sound-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sound-panel button:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
 .hint {
   font-size: clamp(.78rem, 1.6dvh, .88rem);
   line-height: 1.45;
@@ -704,6 +818,9 @@ button.hot {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sound-panel {
+    animation: none;
+  }
   .alert {
     animation: none;
   }
