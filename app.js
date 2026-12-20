@@ -352,6 +352,10 @@
 
   let prefs = loadPrefs();
 
+  // Словари и t() — в i18n.js. Без сохранённого выбора язык берётся из браузера и в prefs не пишется.
+  const { t, setLang, pickLang, getLang } = window.NeonI18n;
+  setLang(pickLang(prefs.lang));
+
   /* ---------- Настройки звука (панель ⚙): хранятся в prefs.sound, всё приводится к допустимому диапазону ---------- */
 
   const SOUND_DEFAULTS = {
@@ -1676,7 +1680,7 @@
 
   const hasDrums = () => cassette.engine !== 'noise' && cassette.tracks.some(track => track.drums !== false);
 
-  const formatDb = value => `${value > 0 ? '+' : ''}${value.toFixed(1)} дБ`;
+  const formatDb = value => t('unit.db', { value: `${value > 0 ? '+' : ''}${value.toFixed(1)}` });
 
   const SOUND_SLIDERS = {
     sndDensity: { key: 'density', format: value => `×${value.toFixed(2)}` },
@@ -1704,7 +1708,7 @@
     drumsButton.disabled = !available;
     drumsButton.setAttribute('aria-pressed', String(available && sound.drums));
     drumsButton.classList.toggle('on', available && sound.drums);
-    drumsButton.textContent = !available ? 'НЕТ УДАРНЫХ' : sound.drums ? 'ВКЛ' : 'ВЫКЛ';
+    drumsButton.textContent = t(!available ? 'sound.drumsNone' : sound.drums ? 'sound.drumsOn' : 'sound.drumsOff');
   }
 
   // Применяет изменения настроек: обновить sound, сохранить, обновить подписи и то, что от них зависит.
@@ -1771,13 +1775,18 @@
   const RESET_CONFIRM_WINDOW_MS = 3000;
   let resetConfirmArmedAt = 0;
 
+  function renderResetButton() {
+    const resetButton = byId('reset');
+    resetButton.textContent = t(resetButton.classList.contains('hot') ? 'reset.confirm' : 'reset.button');
+  }
+
   byId('reset').onclick = () => {
     const resetButton = byId('reset');
 
     if (Date.now() - resetConfirmArmedAt > RESET_CONFIRM_WINDOW_MS) {
       resetConfirmArmedAt = Date.now();
-      resetButton.textContent = 'Точно? Жми ещё раз';
       resetButton.classList.add('hot');
+      renderResetButton();
       return;
     }
 
@@ -1790,12 +1799,12 @@
     renderTrackInfo();
     renderStatus();
 
-    resetButton.textContent = 'Новая смена';
     resetButton.classList.remove('hot');
+    renderResetButton();
   };
 
   document.addEventListener('keydown', event => {
-    if (event.code === 'Space' && event.target.tagName !== 'INPUT' && !event.target.closest('.shelf, .sound-panel')) {
+    if (event.code === 'Space' && event.target.tagName !== 'INPUT' && !event.target.closest('.shelf, .shelf-nav, .shelf-actions, .sound-panel')) {
       event.preventDefault();
       byId('play').click();
     }
@@ -1831,8 +1840,19 @@
 
   /* ================= Алерты ================= */
 
-  function showAlert(kind, message, buttons) {
+  // Алерт хранится как функция построения: при смене языка он перерисовывается с теми же числами.
+  let buildActiveAlert = null;
+
+  function showAlert(kind, build) {
     activeAlertKind = kind;
+    buildActiveAlert = build;
+    paintAlert();
+    byId('alert').hidden = false;
+  }
+
+  function paintAlert() {
+    if (!buildActiveAlert) return;
+    const { message, buttons } = buildActiveAlert();
     byId('alertText').textContent = message;
 
     const buttonRow = byId('alertRow');
@@ -1844,12 +1864,11 @@
       button.onclick = onClick;
       buttonRow.append(button);
     });
-
-    byId('alert').hidden = false;
   }
 
   function hideAlert() {
     activeAlertKind = '';
+    buildActiveAlert = null;
     byId('alert').hidden = true;
   }
 
@@ -1868,20 +1887,21 @@
   // Напоминание о перерыве. «В потоке» откладывает на 25 минут, но не дальше потолка 2 часов без перерыва.
   function showBreakDueAlert() {
     const breakMinutes = Math.round(getNextBreakMs() / MINUTE_MS);
-    breakDueHasFlowButton = canPostponeFlow();
-    const buttons = [
-      ['Начать перерыв', startBreak, true],
-      ['Ещё 10 минут', () => postponeBreakReminder(SNOOZE_MS)],
-    ];
-    if (breakDueHasFlowButton) {
-      buttons.splice(1, 0, ['В потоке', () => postponeBreakReminder(Math.min(FLOW_SNOOZE_MS, FLOW_CEILING_MS - state.focusStreakMs))]);
-    }
-    showAlert(
-      'breakDue',
-      `Ты в фокусе ${formatMinutes(state.focusStreakMs)}. Время на перерыв ${breakMinutes} минут: встань, разомнись, посмотри в окно.`
-        + (breakDueHasFlowButton ? '' : ' Больше двух часов без перерыва: отложить можно только на 10 минут.'),
-      buttons,
-    );
+    const focusMs = state.focusStreakMs;
+    const hasFlowButton = canPostponeFlow();
+    breakDueHasFlowButton = hasFlowButton;
+    showAlert('breakDue', () => {
+      const buttons = [
+        [t('alert.startBreak'), startBreak, true],
+        [t('alert.snooze'), () => postponeBreakReminder(SNOOZE_MS)],
+      ];
+      if (hasFlowButton) {
+        buttons.splice(1, 0, [t('alert.flow'), () => postponeBreakReminder(Math.min(FLOW_SNOOZE_MS, FLOW_CEILING_MS - state.focusStreakMs))]);
+      }
+      const message = t('alert.breakDue', { focus: formatMinutes(focusMs), minutes: breakMinutes })
+        + (hasFlowButton ? '' : ` ${t('alert.breakDueCeiling')}`);
+      return { message, buttons };
+    });
   }
 
   // История блоков по дням: сколько блоков, на сколько растянулись сверх ритма, сколько раз откладывали,
@@ -1947,19 +1967,20 @@
     const current = getRhythm();
     const target = RHYTHMS.find(item => item.id === targetId);
     const label = item => `${item.focusMin}/${item.shortBreakMin}`;
-    const reason = target.focusMin > current.focusMin
-      ? 'Блоки у тебя часто растягиваются'
-      : 'Перерывы ты берёшь раньше напоминания';
+    const reasonKey = target.focusMin > current.focusMin ? 'alert.stretched' : 'alert.early';
     prefs.rhythmSuggestedAt = now;
     savePrefs();
-    showAlert('rhythmSuggest', `${reason}. Похоже, тебе подходит ${label(target)}. Переключить?`, [
-      [`Да, ${label(target)}`, () => { setRhythm(target.id); hideAlert(); }, true],
-      [`Оставить ${label(current)}`, () => {
-        prefs.rhythmDeclined = { id: target.id, at: Date.now() };
-        savePrefs();
-        hideAlert();
-      }],
-    ]);
+    showAlert('rhythmSuggest', () => ({
+      message: t('alert.suggest', { reason: t(reasonKey), target: label(target) }),
+      buttons: [
+        [t('alert.suggestYes', { target: label(target) }), () => { setRhythm(target.id); hideAlert(); }, true],
+        [t('alert.suggestNo', { current: label(current) }), () => {
+          prefs.rhythmDeclined = { id: target.id, at: Date.now() };
+          savePrefs();
+          hideAlert();
+        }],
+      ],
+    }));
   }
 
   /* ================= Тик таймера ================= */
@@ -1985,13 +2006,14 @@
         fadeMusicBus(false);
         if (!isOnCall) playChime();
         hideAlert();
-        showAlert('shiftDone', 'Восемь часов отработано. Смена закрыта, выключай кассету.', [
-          ['Новая смена', () => byId('reset').click()],
-        ]);
+        showAlert('shiftDone', () => ({
+          message: t('alert.shiftDone'),
+          buttons: [[t('alert.newShift'), () => byId('reset').click()]],
+        }));
       } else if (state.focusStreakMs >= getFocusBlockMs() && now >= state.snoozeUntil && activeAlertKind !== 'breakDue') {
         const breakMinutes = Math.round(getNextBreakMs() / MINUTE_MS);
         if (!isOnCall) playChime();             // во время созвона — без звука, чтобы не звенело в микрофон
-        notifyUser('Пора сделать перерыв', `${breakMinutes} минут: встань, пройдись, посмотри вдаль.`);
+        notifyUser('notify.breakTitle', 'notify.breakBody', { minutes: breakMinutes });
         showBreakDueAlert();
       } else if (activeAlertKind === 'breakDue' && breakDueHasFlowButton && !canPostponeFlow()) {
         showBreakDueAlert();                    // потолок 2 часов достигнут, пока алерт висит: убираем «В потоке»
@@ -2002,10 +2024,12 @@
       endBreak(true);
       playbackMode = 'ready'; // перерыв засчитан, ждём возвращения
       playChime();
-      notifyUser('Перерыв окончен', 'Возвращайся к работе.');
-      showAlert('breakEnded', `Перерыв окончен. Новый блок фокуса — ${getRhythm().focusMin} минут.`, [
-        ['▶ Продолжить', startPlayback, true],
-      ]);
+      notifyUser('notify.endTitle', 'notify.endBody');
+      const nextFocusMin = getRhythm().focusMin;
+      showAlert('breakEnded', () => ({
+        message: t('alert.breakEnded', { minutes: nextFocusMin }),
+        buttons: [[t('alert.continue'), startPlayback, true]],
+      }));
     }
 
     renderStatus();
@@ -2013,12 +2037,21 @@
   setInterval(tickTimer, TICK_INTERVAL_MS);
   setInterval(saveState, SAVE_INTERVAL_MS);
 
-  const APP_TITLE = 'Неоновая кассета';
   const TITLE_RESET_DELAY_MS = 15_000;
+  let titleNoticeKey = '';        // ключ уведомления, которое сейчас показано в заголовке вкладки
+  let titleResetTimer = 0;
 
-  function notifyUser(title, body) {
-    document.title = '● ' + title;
-    setTimeout(() => { document.title = APP_TITLE; }, TITLE_RESET_DELAY_MS);
+  function renderTitle() {
+    document.title = titleNoticeKey ? '● ' + t(titleNoticeKey) : t('app.title');
+  }
+
+  function notifyUser(titleKey, bodyKey, params) {
+    titleNoticeKey = titleKey;
+    renderTitle();
+    clearTimeout(titleResetTimer);
+    titleResetTimer = setTimeout(() => { titleNoticeKey = ''; renderTitle(); }, TITLE_RESET_DELAY_MS);
+    const title = t(titleKey);
+    const body = t(bodyKey, params);
     try {
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
         new Notification(title, { body, silent: isOnCall });
@@ -2048,8 +2081,8 @@
   function formatMinutes(ms) {
     const totalMinutes = Math.round(ms / MINUTE_MS);
     return totalMinutes >= 60
-      ? `${Math.floor(totalMinutes / 60)} ч ${totalMinutes % 60} мин`
-      : `${totalMinutes} мин`;
+      ? t('unit.hoursMinutes', { hours: Math.floor(totalMinutes / 60), minutes: totalMinutes % 60 })
+      : t('unit.minutes', { minutes: totalMinutes });
   }
 
   function formatTrackTime(seconds) {
@@ -2104,40 +2137,29 @@
 
   // Текст подсказки под плеером — зависит от текущего режима и состояния смены.
   function buildHintMessage(now, breakRemainingMs) {
-    if (swapPhase === 'SELECT') {
-      return 'Выбери кассету: <b>←/→</b> и <b>Enter</b> (на телефоне — свайп и тап). <b>Esc</b> — оставить текущую. Таймер смены идёт.';
-    }
+    if (swapPhase === 'SELECT') return t('hint.shelf');
     if (playbackMode === 'stopped') {
-      return state.playedMs
-        ? `Смена на паузе: отработано <b>${formatMinutes(state.playedMs)}</b>. Жми PLAY, чтобы продолжить.`
-        : 'Нажми <b>PLAY</b>, чтобы начать смену. Музыка генерируется прямо в браузере, без интернета.';
+      return state.playedMs ? t('hint.resume', { time: formatMinutes(state.playedMs) }) : t('hint.start');
     }
-    if (playbackMode === 'ready') {
-      return 'Перерыв засчитан. Жми <b>PLAY</b>, когда будешь готов.';
-    }
-    if (playbackMode === 'done') {
-      return 'Смена закрыта. Завтра начнётся новая автоматически.';
-    }
-    if (playbackMode === 'break') {
-      return `Перерыв: осталось <b>${formatMinSec(breakRemainingMs)}</b>. Отойди от экрана, музыка подождёт.`;
-    }
+    if (playbackMode === 'ready') return t('hint.ready');
+    if (playbackMode === 'done') return t('hint.done');
+    if (playbackMode === 'break') return t('hint.break', { time: formatMinSec(breakRemainingMs) });
     if (state.shortPauseStreak >= SHORT_PAUSE_STREAK_WARNING) {
-      return `<b>${state.shortPauseStreak} коротких пауз</b> за один блок. Фокус рвётся: лучше честный перерыв на 10 минут, чем дёргаться.`;
+      return t('hint.shortPauses', { count: state.shortPauseStreak });
     }
     if (playbackMode === 'paused') {
       const pausedFor = now - pauseStartedAt;
-      return pausedFor >= LONG_PAUSE_MS
-        ? `Пауза ${formatMinSec(pausedFor)} — засчитаю как перерыв, когда вернёшься.`
-        : `Пауза ${formatMinSec(pausedFor)}. После 5 минут она засчитается как перерыв.`;
+      return t(pausedFor >= LONG_PAUSE_MS ? 'hint.pausedLong' : 'hint.paused', { time: formatMinSec(pausedFor) });
     }
 
     const timeLeftInBlock = getFocusBlockMs() - state.focusStreakMs;
     if (isOnCall) {
-      return `<b>Созвон:</b> музыка на паузе, смена идёт. Выключить — <b>M</b> или ☎. ${timeLeftInBlock > 0 ? `До перерыва ${formatMinutes(timeLeftInBlock)}.` : 'Перерыв просрочен.'}`;
+      const tail = timeLeftInBlock > 0 ? t('hint.callLeft', { time: formatMinutes(timeLeftInBlock) }) : t('hint.callOverdue');
+      return t('hint.call', { tail });
     }
     return timeLeftInBlock > 0
-      ? `До перерыва <b>${formatMinutes(timeLeftInBlock)}</b>. До конца смены ${formatMinutes(SHIFT_DURATION_MS - state.playedMs)}.`
-      : 'Перерыв просрочен. Глазам и спине он нужнее, чем кажется.';
+      ? t('hint.playing', { block: formatMinutes(timeLeftInBlock), shift: formatMinutes(SHIFT_DURATION_MS - state.playedMs) })
+      : t('hint.overdue');
   }
 
   function renderRhythm() {
@@ -2145,7 +2167,7 @@
     byId('rhythm').innerHTML = RHYTHMS.map(item => (
       `<button type="button" class="ghost${item.id === current.id ? ' hot' : ''}" role="radio" aria-checked="${item.id === current.id}" data-id="${item.id}">${item.focusMin}/${item.shortBreakMin}</button>`
     )).join('');
-    byId('rhythmInfo').textContent = `Блок ${current.focusMin} мин · перерыв ${current.shortBreakMin} мин · каждый ${LONG_BREAK_EVERY}-й ${current.longBreakMin} мин`;
+    byId('rhythmInfo').textContent = t('rhythm.info', { focus: current.focusMin, short: current.shortBreakMin, every: LONG_BREAK_EVERY, long: current.longBreakMin });
   }
 
   byId('rhythm').onclick = event => {
@@ -2164,7 +2186,7 @@
     byId('focus').textContent = playbackMode === 'break' ? formatMinSec(breakRemainingMs) : formatMinSec(state.focusStreakMs);
 
     const totalPauseMs = state.pauseMs + (playbackMode === 'paused' ? now - pauseStartedAt : 0);
-    byId('pauses').textContent = `${state.pauseCount} · ${Math.round(totalPauseMs / MINUTE_MS)}м`;
+    byId('pauses').textContent = t('lcd.pausesValue', { count: state.pauseCount, minutes: Math.round(totalPauseMs / MINUTE_MS) });
     byId('breaks').textContent = state.breakCount;
     const trackLengthSeconds = getTrackLengthSeconds(track);
     byId('tTime').textContent = `${formatTrackTime((state.step / track.stepCount) * trackLengthSeconds)} / ${formatTrackTime(trackLengthSeconds)}`;
@@ -2173,13 +2195,16 @@
     const playButton = byId('play');
     playButton.classList.toggle('on', playbackMode === 'playing');
     playButton.textContent = playbackMode === 'playing' ? '❚❚ PAUSE' : '▶ PLAY';
-    playButton.setAttribute('aria-label', playbackMode === 'playing' ? 'Пауза' : 'Играть');
+    playButton.setAttribute('aria-label', t(playbackMode === 'playing' ? 'keys.pause' : 'keys.play'));
     const callButton = byId('call');
     callButton.classList.toggle('on', isOnCall);
     callButton.setAttribute('aria-pressed', String(isOnCall));
-    byId('brk').textContent = playbackMode === 'break' ? 'ЗАКОНЧИТЬ' : 'ПЕРЕРЫВ';
+    byId('brk').textContent = t(playbackMode === 'break' ? 'keys.endBreak' : 'keys.break');
 
-    byId('hint').innerHTML = buildHintMessage(now, breakRemainingMs);
+    const hint = byId('hint');
+    hint.innerHTML = buildHintMessage(now, breakRemainingMs);
+    // Подсказку первого запуска показываем и на низких экранах, где остальные скрыты.
+    hint.classList.toggle('intro', playbackMode === 'stopped' && !state.playedMs && !swapPhase);
   }
 
   /* ================= Катушки кассеты ================= */
@@ -2346,7 +2371,7 @@
     button.dataset.cassette = item.id;
     button.dataset.id = item.id;
     button.setAttribute('role', 'option');
-    button.setAttribute('aria-label', `Кассета SIDE ${item.badge}: ${item.sub}`);
+    button.setAttribute('aria-label', t('shelf.item', { badge: item.badge, sub: item.sub }));
     button.innerHTML = markup;
     button.querySelector('.t-badge').textContent = item.badge;
     button.querySelector('.t-name').textContent = item.shelfName;
@@ -2367,6 +2392,22 @@
       }
     });
   }
+
+  // Соседняя кассета по кругу: общая часть для клавиш ←/→ и кнопок ◀ ▶.
+  function stepShelf(step) {
+    const ids = CASSETTES.map(item => item.id);
+    selectShelfItem(ids[(ids.indexOf(shelfSelectedId) + step + ids.length) % ids.length]);
+  }
+
+  // Кнопки полки видны только пока ждём выбор.
+  function setShelfControls(visible) {
+    ['shelfPrev', 'shelfNext', 'shelfActions'].forEach(id => { byId(id).hidden = !visible; });
+  }
+
+  byId('shelfPrev').onclick = () => stepShelf(-1);
+  byId('shelfNext').onclick = () => stepShelf(1);
+  byId('shelfInsert').onclick = () => chooseFromShelf(shelfSelectedId);
+  byId('shelfCancel').onclick = () => chooseFromShelf(cassette.id);
 
   function chooseFromShelf(id) {
     if (resolveShelfChoice) resolveShelfChoice(id);
@@ -2436,6 +2477,7 @@
       shelf.hidden = false;
       swapPhase = 'SELECT';
       renderStatus();
+      setShelfControls(true);
       selectShelfItem(cassette.id, false);
       shelf.animate([{ opacity: 0 }, { opacity: 1 }], { duration: reduced ? 100 : 200 });
 
@@ -2446,6 +2488,7 @@
       renderStatus();
       const chosenItem = [...shelf.children].find(node => node.dataset.id === chosenId);
       const firstRect = chosenItem.getBoundingClientRect();
+      setShelfControls(false);
 
       applyCassette(chosenId);
       ejectAnimation.cancel();
@@ -2475,6 +2518,7 @@
       if (ejectAnimation) ejectAnimation.cancel();
       reelSpeedTarget = 1;
       shelf.hidden = true;
+      setShelfControls(false);
       deck.classList.remove('swapping');
       resolveShelfChoice = null;
       swapPhase = '';
@@ -2520,15 +2564,50 @@
       chooseFromShelf(cassette.id);
     } else if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
       event.preventDefault();
-      const ids = CASSETTES.map(item => item.id);
-      const step = event.code === 'ArrowLeft' ? -1 : 1;
-      selectShelfItem(ids[(ids.indexOf(shelfSelectedId) + step + ids.length) % ids.length]);
+      stepShelf(event.code === 'ArrowLeft' ? -1 : 1);
     } else if (event.code === 'Enter') {
+      // На «Отмена», ◀ ▶ и RU/EN Enter нажимает саму кнопку, а не вставляет кассету.
+      if (event.target.closest('.shelf-nav, .shelf-actions, .lang')) return;
       event.preventDefault();
       chooseFromShelf(shelfSelectedId);
     }
   });
 
+
+  /* ================= Язык ================= */
+
+  function renderLangSwitch() {
+    document.querySelectorAll('.lang button').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.lang === getLang()));
+    });
+  }
+
+  // Меняет язык на лету: музыку, таймер и открытый алерт не трогает, только перерисовывает тексты.
+  function changeLanguage(lang) {
+    prefs.lang = lang;
+    savePrefs();
+    setLang(lang);
+    [...byId('shelf').children].forEach(node => {
+      const item = CASSETTES.find(entry => entry.id === node.dataset.id);
+      node.setAttribute('aria-label', t('shelf.item', { badge: item.badge, sub: item.sub }));
+    });
+    renderTexts();
+  }
+
+  function renderTexts() {
+    renderLangSwitch();
+    renderRhythm();
+    renderSoundPanel();
+    renderResetButton();
+    renderStatus();
+    renderTitle();
+    paintAlert();
+  }
+
+  document.querySelector('.lang').onclick = event => {
+    const button = event.target.closest('button[data-lang]');
+    if (button && button.dataset.lang !== getLang()) changeLanguage(button.dataset.lang);
+  };
 
   /* ================= Инициализация ================= */
 
@@ -2536,9 +2615,7 @@
   renderPlaylist();
   renderCassette();
   renderTrackInfo();
-  renderRhythm();
-  renderSoundPanel();
-  renderStatus();
+  renderTexts();
   maybeSuggestRhythm();
 
   // Service worker регистрируется только в собранной версии (где есть manifest).

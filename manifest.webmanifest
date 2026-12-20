@@ -1,8 +1,8 @@
 {
   "name": "Neon Tape — Focus Deck",
   "short_name": "Neon Tape",
-  "description": "Кассетный лофи-плеер для 8-часовой смены фокуса с напоминаниями о перерывах",
-  "lang": "ru",
+  "description": "A cassette lo-fi player for an 8-hour focus shift with break reminders",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

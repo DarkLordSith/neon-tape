@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<title>Неоновая кассета</title>
+<title data-i18n="app.title">Неоновая кассета</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,11 +22,17 @@
   <header class="brand">
     <h1>Neon<span>/</span>Tape</h1>
     <small>FOCUS DECK · C-480</small>
+    <div class="lang" role="group" aria-label="Язык интерфейса" data-i18n-aria-label="lang.label">
+      <button type="button" data-lang="ru" lang="ru">RU</button>
+      <span aria-hidden="true">|</span>
+      <button type="button" data-lang="en" lang="en">EN</button>
+    </div>
   </header>
 
   <section class="body">
+    <div class="deck-slot">
     <div class="cassette">
-      <svg viewBox="0 0 340 214" role="img" aria-label="Кассета">
+      <svg viewBox="0 0 340 214" role="img" aria-label="Кассета" data-i18n-aria-label="cassette.label">
         <defs>
           <linearGradient id="shellGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-shell-1"/><stop offset="1" class="st-shell-2"/></linearGradient>
           <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
@@ -82,8 +88,15 @@
         <rect x="156" y="171" width="28" height="5" rx="1.5" fill="#fff" fill-opacity=".18"/>
         <path d="M76 153H264L284 212H56Z" fill="none" stroke="#fff" stroke-opacity=".10"/>
       </svg>
-      <button class="eject" id="eject" aria-label="Сменить кассету (E)" title="Сменить кассету (E)">⏏</button>
-      <div class="shelf" id="shelf" role="listbox" aria-label="Выбор кассеты" hidden></div>
+      <button class="eject" id="eject" aria-label="Сменить кассету (E)" title="Сменить кассету (E)" data-i18n="cassette.button" data-i18n-aria-label="cassette.change" data-i18n-title="cassette.change">⏏&#xFE0E; КАССЕТА</button>
+      <div class="shelf" id="shelf" role="listbox" aria-label="Выбор кассеты" data-i18n-aria-label="shelf.label" hidden></div>
+      <button type="button" class="shelf-nav prev" id="shelfPrev" aria-label="Предыдущая кассета (←)" data-i18n-aria-label="shelf.prev" hidden>◀</button>
+      <button type="button" class="shelf-nav next" id="shelfNext" aria-label="Следующая кассета (→)" data-i18n-aria-label="shelf.next" hidden>▶</button>
+    </div>
+    <div class="shelf-actions" id="shelfActions" hidden>
+      <button type="button" class="ghost hot" id="shelfInsert" data-i18n="shelf.insert">Вставить</button>
+      <button type="button" class="ghost" id="shelfCancel" data-i18n="shelf.cancel">Отмена</button>
+    </div>
     </div>
 
     <div class="lcd" aria-live="polite">
@@ -91,12 +104,12 @@
         <div class="big" id="sess">00:00:00<span class="of"> / 08:00</span></div>
         <div class="state" id="state">STOP</div>
       </div>
-      <div class="shift" title="Смена 8 часов, деление — 30 минут"><i id="shiftBar"></i><div class="ticks"></div></div>
-      <div class="scale"><span>0ч</span><span>2ч</span><span>4ч</span><span>6ч</span><span>8ч</span></div>
+      <div class="shift" title="Смена 8 часов, деление — 30 минут" data-i18n-title="lcd.shiftTitle"><i id="shiftBar"></i><div class="ticks"></div></div>
+      <div class="scale"><span data-i18n="lcd.h0">0ч</span><span data-i18n="lcd.h2">2ч</span><span data-i18n="lcd.h4">4ч</span><span data-i18n="lcd.h6">6ч</span><span data-i18n="lcd.h8">8ч</span></div>
       <div class="stats">
-        <div><span>ФОКУС</span><b id="focus">00:00</b></div>
-        <div><span>ПАУЗЫ</span><b id="pauses">0 · 0м</b></div>
-        <div><span>ПЕРЕРЫВЫ</span><b id="breaks">0</b></div>
+        <div><span data-i18n="lcd.focus">ФОКУС</span><b id="focus">00:00</b></div>
+        <div><span data-i18n="lcd.pauses">ПАУЗЫ</span><b id="pauses">0 · 0м</b></div>
+        <div><span data-i18n="lcd.breaks">ПЕРЕРЫВЫ</span><b id="breaks">0</b></div>
       </div>
       <div class="meta"><span id="tInfo">72 BPM · D MAJ</span><span id="tTime">0:00 / 3:20</span></div>
       <div class="vu" aria-hidden="true"><div id="vuL"></div><div id="vuR"></div></div>
@@ -108,24 +121,24 @@
     </div>
 
     <div class="keys">
-      <button id="prev" aria-label="Предыдущий трек">◀◀</button>
+      <button id="prev" aria-label="Предыдущий трек" data-i18n-aria-label="keys.prev">◀◀</button>
       <button id="play" class="main" aria-label="Играть">▶ PLAY</button>
-      <button id="next" aria-label="Следующий трек">▶▶</button>
-      <button id="call" aria-label="Созвон: заглушить музыку (M)" aria-pressed="false" title="Созвон: музыка молчит, смена идёт (M)">☎</button>
+      <button id="next" aria-label="Следующий трек" data-i18n-aria-label="keys.next">▶▶</button>
+      <button id="call" aria-label="Созвон: заглушить музыку (M)" aria-pressed="false" title="Созвон: музыка молчит, смена идёт (M)" data-i18n-aria-label="keys.callLabel" data-i18n-title="keys.callTitle"><span class="icon" aria-hidden="true">☎</span><span class="cap" data-i18n="keys.call">Созвон</span></button>
       <button id="brk">ПЕРЕРЫВ</button>
     </div>
     <div class="volrow">
       <label class="vol" for="vol">VOL <input id="vol" type="range" min="0" max="100" value="70"></label>
-      <button class="gear" id="soundBtn" aria-label="Настройки звука" aria-expanded="false" aria-controls="soundPanel" title="Настройки звука">⚙</button>
+      <button class="gear" id="soundBtn" aria-label="Настройки звука" aria-expanded="false" aria-controls="soundPanel" title="Настройки звука" data-i18n-aria-label="sound.open" data-i18n-title="sound.open"><span class="icon" aria-hidden="true">⚙</span><span class="cap" data-i18n="sound.button">Звук</span></button>
     </div>
   </section>
 
-  <p class="hint" id="hint">Нажми <b>PLAY</b>, чтобы начать смену. Музыка генерируется прямо в браузере, без интернета.</p>
+  <p class="hint" id="hint"></p>
 
   <ul class="playlist" id="playlist"></ul>
 
   <div class="foot">
-    <div class="rhythm" id="rhythm" role="radiogroup" aria-label="Ритм фокуса: блок/перерыв, минуты"></div>
+    <div class="rhythm" id="rhythm" role="radiogroup" aria-label="Ритм фокуса: блок/перерыв, минуты" data-i18n-aria-label="rhythm.label"></div>
     <span id="rhythmInfo"></span>
     <button class="ghost" id="reset">Новая смена</button>
   </div>
@@ -134,59 +147,60 @@
 <div class="sound-backdrop" id="soundBackdrop" hidden></div>
 <section class="sound-panel" id="soundPanel" role="dialog" aria-labelledby="soundTitle" hidden>
   <header class="sound-head">
-    <h2 id="soundTitle">Звук</h2>
-    <button class="ghost" id="soundClose" aria-label="Закрыть настройки звука">✕</button>
+    <h2 id="soundTitle" data-i18n="sound.title">Звук</h2>
+    <button class="ghost" id="soundClose" aria-label="Закрыть настройки звука" data-i18n-aria-label="sound.close">✕</button>
   </header>
 
   <div class="sound-group">
     <label class="sound-row" for="sndDensity">
-      <span>Плотность</span><output id="sndDensityOut"></output>
+      <span data-i18n="sound.density">Плотность</span><output id="sndDensityOut"></output>
       <input id="sndDensity" type="range" min="0" max="1.5" step=".05" value="1">
     </label>
     <label class="sound-row" for="sndEnergy">
-      <span>Энергия</span><output id="sndEnergyOut"></output>
+      <span data-i18n="sound.energy">Энергия</span><output id="sndEnergyOut"></output>
       <input id="sndEnergy" type="range" min="-10" max="10" step="1" value="0">
     </label>
     <div class="sound-row sound-toggle">
-      <span>Ударные</span>
+      <span data-i18n="sound.drums">Ударные</span>
       <button class="ghost" id="sndDrums" aria-pressed="true">ВКЛ</button>
     </div>
   </div>
 
   <div class="sound-group">
-    <h3>Эквалайзер</h3>
+    <h3 data-i18n="sound.eq">Эквалайзер</h3>
     <label class="sound-row" for="sndEqLow">
-      <span>Низ · 120 Гц</span><output id="sndEqLowOut"></output>
+      <span data-i18n="sound.eqLow">Низ · 120 Гц</span><output id="sndEqLowOut"></output>
       <input id="sndEqLow" type="range" min="-9" max="9" step=".5" value="0">
     </label>
     <label class="sound-row" for="sndEqMid">
-      <span>Середина · 1 кГц</span><output id="sndEqMidOut"></output>
+      <span data-i18n="sound.eqMid">Середина · 1 кГц</span><output id="sndEqMidOut"></output>
       <input id="sndEqMid" type="range" min="-9" max="9" step=".5" value="0">
     </label>
     <label class="sound-row" for="sndEqHigh">
-      <span>Верх · 5 кГц</span><output id="sndEqHighOut"></output>
+      <span data-i18n="sound.eqHigh">Верх · 5 кГц</span><output id="sndEqHighOut"></output>
       <input id="sndEqHigh" type="range" min="-9" max="9" step=".5" value="0">
     </label>
     <div class="sound-presets">
-      <button class="ghost" id="sndEqWarm">ТЁПЛЫЙ</button>
-      <button class="ghost" id="sndEqClear">ЯСНЫЙ</button>
-      <button class="ghost" id="sndEqFlat">ПЛОСКО</button>
+      <button class="ghost" id="sndEqWarm" data-i18n="sound.warm">ТЁПЛЫЙ</button>
+      <button class="ghost" id="sndEqClear" data-i18n="sound.clear">ЯСНЫЙ</button>
+      <button class="ghost" id="sndEqFlat" data-i18n="sound.flat">ПЛОСКО</button>
     </div>
   </div>
 
   <div class="sound-group">
     <label class="sound-row" for="sndOrganic">
-      <span>Органичность</span><output id="sndOrganicOut"></output>
+      <span data-i18n="sound.organic">Органичность</span><output id="sndOrganicOut"></output>
       <input id="sndOrganic" type="range" min="0" max="100" step="5" value="0">
     </label>
-    <p class="sound-note">Живее и мягче: небольшие неточности игры, акустические тембры. 0% — звук без изменений.</p>
+    <p class="sound-note" data-i18n="sound.organicNote">Живее и мягче: небольшие неточности игры, акустические тембры. 0% — звук без изменений.</p>
   </div>
 
   <div class="sound-foot">
-    <button class="ghost" id="sndReset">Сбросить</button>
+    <button class="ghost" id="sndReset" data-i18n="sound.reset">Сбросить</button>
   </div>
 </section>
 
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 
 </body>
